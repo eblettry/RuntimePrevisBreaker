@@ -1,0 +1,32 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package mod folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package/F4SE/Plugins | Out-Null
+          Copy-Item build/Release/PrevisProbe.dll package/F4SE/Plugins/
+          Copy-Item build/Release/PrevisProbe.pdb package/F4SE/Plugins/
+          Copy-Item README.md package/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrevisProbe
+          path: package/

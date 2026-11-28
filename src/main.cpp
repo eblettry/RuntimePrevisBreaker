@@ -1,0 +1,159 @@
+// F4SE entry points. One DLL for Old-Gen (1.10.163), Next-Gen (1.10.984) and
+// Anniversary (1.11.x):
+//   * Old-Gen F4SE 0.6.x calls F4SEPlugin_Query, then F4SEPlugin_Load.
+//   * Next-Gen/Anniversary F4SE 0.7.x reads the F4SEPlugin_Version export, then calls F4SEPlugin_Load.
+// Addresses are resolved at runtime from the matching Address Library file.
+
+#include "AddressLibrary.h"
+#include "Log.h"
+#include "Probe.h"
+
+#include <cstddef>
+#include <cstdint>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+
+#define F4SE_EXPORT extern "C" __declspec(dllexport)
+
+namespace
+{
+	constexpr const char*   kPluginName = "PrevisProbe";
+	constexpr std::uint32_t kPluginVersion = 1;  // 0.1
+
+	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
+	struct F4SEInterface
+	{
+		std::uint32_t f4seVersion;
+		std::uint32_t runtimeVersion;
+		std::uint32_t editorVersion;
+		std::uint32_t isEditor;
+		void* (*QueryInterface)(std::uint32_t);
+		std::uint32_t (*GetPluginHandle)();
+		std::uint32_t (*GetReleaseIndex)();
+	};
+
+	struct PluginInfo
+	{
+		std::uint32_t infoVersion;
+		const char*   name;
+		std::uint32_t version;
+	};
+
+	struct F4SEMessage
+	{
+		const char*   sender;
+		std::uint32_t type;
+		std::uint32_t dataLen;
+		void*         data;
+	};
+
+	using MessageCallback = void (*)(F4SEMessage*);
+
+	struct F4SEMessagingInterface
+	{
+		std::uint32_t interfaceVersion;
+		bool (*RegisterListener)(std::uint32_t, const char*, MessageCallback);
+	};
+
+	constexpr std::uint32_t kInterface_Messaging = 1;
+	constexpr std::uint32_t kMessage_GameDataReady = 10;
+
+	void OnF4SEMessage(F4SEMessage* a_msg)
+	{
+		if (!a_msg || a_msg->type != kMessage_GameDataReady) {
+			return;
+		}
+		// GameDataReady is sent with data = true when loading finishes (and false when data unloads).
+		if (!a_msg->data) {
+			return;
+		}
+		static bool installed = false;
+		if (installed) {
+			return;
+		}
+		installed = true;
+		logger::Info("game data ready, installing event sinks");
+		if (probe::Install()) {
+			logger::Info("ready. Enter workshop mode and scrap something.");
+		} else {
+			logger::Info("some sinks failed to install; the log above says which.");
+		}
+	}
+}
+
+// ---- Next-Gen / Anniversary F4SE version data ------------------------------
+struct F4SEPluginVersionData
+{
+	std::uint32_t dataVersion;
+	std::uint32_t pluginVersion;
+	char          name[256];
+	char          author[256];
+	std::uint32_t addressIndependence;
+	std::uint32_t structureIndependence;
+	std::uint32_t compatibleVersions[16];
+	std::uint32_t seVersionRequired;
+	std::uint32_t reservedNonBreaking;
+	std::uint32_t reservedBreaking;
+	std::uint8_t  reserved[512];
+};
+static_assert(offsetof(F4SEPluginVersionData, addressIndependence) == 0x208);
+static_assert(offsetof(F4SEPluginVersionData, compatibleVersions) == 0x210);
+static_assert(sizeof(F4SEPluginVersionData) == 0x45C);
+
+F4SE_EXPORT F4SEPluginVersionData F4SEPlugin_Version = {
+	1,               // dataVersion
+	kPluginVersion,  // pluginVersion
+	"PrevisProbe",
+	"PrevisProbe contributors",
+	1u << 1,         // addressIndependence: uses Address Library (1.10.980+ format)
+	1u << 1,         // structureIndependence: uses 1.10.980+ structure layouts
+	{ 0 },           // compatibleVersions: none listed -> any version (address library)
+	0,               // seVersionRequired
+	0,
+	0,
+	{ 0 }
+};
+
+// ---- Old-Gen F4SE ------------------------------------------------------------
+F4SE_EXPORT bool F4SEPlugin_Query(const F4SEInterface* a_f4se, PluginInfo* a_info)
+{
+	a_info->infoVersion = 1;
+	a_info->name = kPluginName;
+	a_info->version = kPluginVersion;
+	return a_f4se && !a_f4se->isEditor;
+}
+
+// ---- Both ------------------------------------------------------------------
+F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
+{
+	if (!a_f4se || a_f4se->isEditor) {
+		return false;
+	}
+
+	logger::Open();
+	logger::Info("PrevisProbe 0.1 (research build: read-only, logs only)");
+
+	addrlib::GameVersion version;
+	if (!addrlib::QueryGameVersion(version)) {
+		logger::Info("ERROR: could not read Fallout4.exe version");
+		return false;
+	}
+	logger::Info("game version {} ({})", version.ToString(), version.IsNextGen() ? "Next-Gen/Anniversary IDs" : "Old-Gen IDs");
+
+	std::string error;
+	if (!addrlib::Get().Load(version, error)) {
+		logger::Info("ERROR: {}", error);
+		return false;
+	}
+	logger::Info("address library: {}", addrlib::Get().Path());
+
+	auto* messaging = static_cast<F4SEMessagingInterface*>(a_f4se->QueryInterface(kInterface_Messaging));
+	if (!messaging || !messaging->RegisterListener(a_f4se->GetPluginHandle(), "F4SE", OnF4SEMessage)) {
+		logger::Info("ERROR: could not register for F4SE messages");
+		return false;
+	}
+
+	return true;
+}

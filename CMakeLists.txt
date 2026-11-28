@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(PrevisProbe VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT WIN32)
+	message(FATAL_ERROR "F4SE plugins are Windows DLLs. Build with MSVC or clang-cl targeting Windows x64.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Static CRT, so players don't need a specific Visual C++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_library(PrevisProbe SHARED
+	src/main.cpp
+	src/AddressLibrary.cpp
+	src/Game.cpp
+	src/Log.cpp
+	src/Probe.cpp
+)
+
+target_compile_definitions(PrevisProbe PRIVATE UNICODE _UNICODE)
+
+if(MSVC)
+	target_compile_options(PrevisProbe PRIVATE /W4 /permissive- /utf-8 /EHsc /Zi)
+	target_link_options(PrevisProbe PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+endif()
+
+target_link_libraries(PrevisProbe PRIVATE version shell32 ole32)
