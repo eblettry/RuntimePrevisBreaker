@@ -1,4 +1,4 @@
-# Previs Probe 0.6
+# Previs Probe 0.7
 
 An F4SE plugin that fixes the flickering, disappearing buildings and holes you
 get after scrapping settlement objects that previs/precombines depended on.
@@ -18,6 +18,11 @@ One DLL for all non-VR versions:
 
 The plugin reads the game version from `Fallout4.exe` and loads the matching
 Address Library file, so you only need the right Address Library installed.
+
+Tested on Anniversary 1.11.221. On Old-Gen the fix uses fallbacks: fixed cells
+are re-applied from a 200 ms main-thread task (F4SE 0.6.x has no per-frame
+task), and auto-detection of already-broken cells only checks the cell you are
+standing in (the Old-Gen address of the loaded-cell list is not known).
 
 ## Requirements
 

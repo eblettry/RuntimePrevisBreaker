@@ -47,7 +47,9 @@ namespace probe
 		constexpr IDPair kRegisterForItemDestroyed{ 1367004, 2194930 };
 		constexpr IDPair kRegisterForItemPlaced{ 849008, 2194926 };
 		constexpr IDPair kRegisterForWorkshopModeEvent{ 275798, 2194946 };
-		constexpr IDPair kTESSingleton{ 0, 2698044 };  // TES* global; Old-Gen ID not known yet
+		constexpr IDPair kTESSingleton{ 0, 2698044 };          // TES* global; Old-Gen ID not known
+		constexpr IDPair kPlayerSingleton{ 303410, 2690919 };  // PlayerCharacter* global
+		constexpr IDPair kAllForms{ 422985, 2689178 };         // BSTHashMap<u32, TESForm*>* global
 
 		namespace TES
 		{
@@ -226,7 +228,8 @@ namespace probe
 
 		Config                                         g_config;
 		std::mutex                                     g_lock;
-		std::unordered_set<std::uint32_t>              g_markedCells;   // cell formIDs with previs switched off
+		std::unordered_map<std::uint32_t, const void*> g_markedCells;   // cell formID -> cell (null until found)
+		bool                                           g_needResolve = false;
 		std::unordered_set<const void*>                g_checkedCells;  // auto-detect: already evaluated this session
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
@@ -256,16 +259,17 @@ namespace probe
 			[[nodiscard]] bool Occupied(std::uint32_t a_slot) const noexcept { return Next(a_slot) != 0; }
 		};
 
-		HashTable ReadHashTable(const void* a_extra)
+		// a_map points at a BSTHashMap: +0x0C capacity, +0x10 free, +0x18 sentinel, +0x28 entries.
+		HashTable ReadHashTableAt(const void* a_map)
 		{
 			HashTable table;
-			if (!a_extra) {
+			if (!a_map) {
 				return table;
 			}
-			table.capacity = ReadOr<std::uint32_t>(a_extra, 0x24, 0);
-			const auto freeSlots = ReadOr<std::uint32_t>(a_extra, 0x28, 0);
-			table.sentinel = ReadOr<std::uint64_t>(a_extra, 0x30, 0);
-			table.entries = ReadPtr(a_extra, 0x40);
+			table.capacity = ReadOr<std::uint32_t>(a_map, 0x0C, 0);
+			const auto freeSlots = ReadOr<std::uint32_t>(a_map, 0x10, 0);
+			table.sentinel = ReadOr<std::uint64_t>(a_map, 0x18, 0);
+			table.entries = ReadPtr(a_map, 0x28);
 			if (!table.entries || table.capacity == 0 || table.capacity > (1u << 24) ||
 				(table.capacity & (table.capacity - 1)) != 0 || freeSlots > table.capacity) {
 				table.capacity = 0;
@@ -298,6 +302,12 @@ namespace probe
 				}
 			}
 			return table;
+		}
+
+		// The cell extra data is a BSExtraData header (0x18 bytes) followed by the map.
+		HashTable ReadHashTable(const void* a_extra)
+		{
+			return a_extra ? ReadHashTableAt(static_cast<const std::byte*>(a_extra) + 0x18) : HashTable{};
 		}
 
 		// Looks for a pointer or form ID inside the key/value part of every entry.
@@ -677,7 +687,7 @@ namespace probe
 			}
 			{
 				std::scoped_lock lock{ g_lock };
-				g_markedCells.insert(FormID(a_cell));
+				g_markedCells[FormID(a_cell)] = a_cell;
 			}
 			if (!ClearPrevis(a_cell, a_why)) {
 				logger::Info("FIX: cell {:08X} marked ({}); it has no previs loaded right now", FormID(a_cell), a_why);
@@ -739,6 +749,13 @@ namespace probe
 		{
 			static const std::uintptr_t tesGlobal = addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng);
 			if (!tesGlobal) {
+				// No loaded-cell list on this version: fall back to the player's current cell.
+				static const std::uintptr_t playerGlobal = addrlib::Get().Address(kPlayerSingleton.og, kPlayerSingleton.ng);
+				const void* player = playerGlobal ? ReadPtr(reinterpret_cast<const void*>(playerGlobal), 0) : nullptr;
+				const void* cell = ReadPtr(player, TESObjectREFR::parentCell);
+				if (cell && FormType(cell) == kFormTypeCELL) {
+					a_visit(cell);
+				}
 				return;
 			}
 			const void* tes = ReadPtr(reinterpret_cast<const void*>(tesGlobal), 0);
@@ -886,20 +903,70 @@ namespace probe
 		}
 	}
 
+	// After a save loads, find the cell forms for the co-saved IDs by scanning the
+	// game's global form table once. Works on every version (no loaded-cell list needed).
+	void ResolveMarkedCells()
+	{
+		g_needResolve = false;
+		static const std::uintptr_t allFormsGlobal = addrlib::Get().Address(kAllForms.og, kAllForms.ng);
+		const void* map = allFormsGlobal ? ReadPtr(reinterpret_cast<const void*>(allFormsGlobal), 0) : nullptr;
+		const auto  table = ReadHashTableAt(map);
+		if (!table.Valid() || table.stride != 0x18) {
+			logger::Info("note: form table not readable (stride {:#x}); fixed cells will be re-applied when you enter them", table.stride);
+			return;
+		}
+
+		std::scoped_lock lock{ g_lock };
+		std::size_t      pending = 0, found = 0;
+		for (const auto& entry : g_markedCells) {
+			pending += entry.second == nullptr;
+		}
+		for (std::uint32_t s = 0; s < table.capacity && found < pending; ++s) {
+			if (!table.Occupied(s)) {
+				continue;
+			}
+			const auto id = ReadOr<std::uint32_t>(table.entries, s * table.stride, 0);
+			const auto it = g_markedCells.find(id);
+			if (it == g_markedCells.end() || it->second) {
+				continue;
+			}
+			const void* form = ReadPtr(table.entries, s * table.stride + 8);
+			if (form && FormType(form) == kFormTypeCELL && FormID(form) == id) {
+				it->second = form;
+				++found;
+			}
+		}
+		logger::Info("co-save: found {}/{} fixed cells in the form table", found, pending);
+	}
+
 	void OnFrame()
 	{
 		static std::uint32_t frame = 0;
 		++frame;
 
-		std::unordered_set<std::uint32_t> marked;
+		if (g_needResolve) {
+			ResolveMarkedCells();
+		}
+
+		std::unordered_map<std::uint32_t, const void*> marked;
 		{
 			std::scoped_lock lock{ g_lock };
 			marked = g_markedCells;
 		}
 
+		// Keep previs off in marked cells: the game reloads it when a cell reloads.
+		for (const auto& [id, cell] : marked) {
+			if (cell) {
+				ClearPrevis(cell, "re-applied after cell load");
+			}
+		}
+
 		VisitLoadedCells([&](const void* a_cell) {
-			// Keep previs off in marked cells: the game reloads it when the cell reloads.
-			if (marked.contains(FormID(a_cell))) {
+			if (const auto it = marked.find(FormID(a_cell)); it != marked.end()) {
+				if (!it->second) {  // not resolved from the form table; remember it now
+					std::scoped_lock lock{ g_lock };
+					g_markedCells[it->first] = a_cell;
+				}
 				ClearPrevis(a_cell, "re-applied after cell load");
 				return;
 			}
@@ -930,14 +997,22 @@ namespace probe
 
 	std::vector<std::uint32_t> GetMarkedCellIDs()
 	{
-		std::scoped_lock lock{ g_lock };
-		return { g_markedCells.begin(), g_markedCells.end() };
+		std::scoped_lock         lock{ g_lock };
+		std::vector<std::uint32_t> ids;
+		ids.reserve(g_markedCells.size());
+		for (const auto& entry : g_markedCells) {
+			ids.push_back(entry.first);
+		}
+		return ids;
 	}
 
 	void AddMarkedCellIDs(const std::vector<std::uint32_t>& a_ids)
 	{
 		std::scoped_lock lock{ g_lock };
-		g_markedCells.insert(a_ids.begin(), a_ids.end());
+		for (const auto id : a_ids) {
+			g_markedCells.try_emplace(id, nullptr);
+		}
+		g_needResolve = !a_ids.empty();
 	}
 
 	void Revert()
@@ -952,7 +1027,7 @@ namespace probe
 		g_config = a_config;
 		logger::Info("config: scrapMode={} autoDetect={} verbose={}", g_config.scrapMode, g_config.autoDetect, g_config.verbose);
 		if (!addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng)) {
-			logger::Info("note: loaded-cell list not available on this game version; the fix will not survive cell reloads");
+			logger::Info("note: loaded-cell list not available on this game version; auto-detection only checks the cell you are in");
 		}
 		bool ok = true;
 		ok &= Register("Workshop::RegisterForItemDestroyed", kRegisterForItemDestroyed, &g_destroyedSink);

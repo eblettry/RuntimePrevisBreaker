@@ -8,8 +8,10 @@
 #include "Log.h"
 #include "Probe.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 #define WIN32_LEAN_AND_MEAN
@@ -21,7 +23,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "PrevisProbe";
-	constexpr std::uint32_t kPluginVersion = 6;  // 0.6
+	constexpr std::uint32_t kPluginVersion = 7;  // 0.7
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -76,8 +78,10 @@ namespace
 		std::uint32_t interfaceVersion;
 		void (*AddTask)(ITaskDelegate*);
 		void (*AddUITask)(ITaskDelegate*);
-		void (*AddTaskPermanent)(ITaskDelegate*);  // interface version 2+
+		void (*AddTaskPermanent)(ITaskDelegate*);  // F4SE 0.7.0+ ONLY (0.6.x also reports version 2 but lacks it)
 	};
+
+	constexpr std::uint32_t kF4SE_0_7_0 = 0x00070000;  // MAKE_EXE_VERSION(0, 7, 0)
 
 	bool g_installed = false;
 
@@ -93,6 +97,31 @@ namespace
 	};
 
 	FrameTask g_frameTask;
+
+	// Fallback for F4SE 0.6.x (Old-Gen): a one-shot task, queued from a helper
+	// thread every 200 ms. The work itself still runs on the game's main thread.
+	class OneShotTask final : public ITaskDelegate
+	{
+	public:
+		void Run() override
+		{
+			if (g_installed) {
+				probe::OnFrame();
+			}
+		}
+	};
+
+	void StartTaskPump(F4SETaskInterface* a_task)
+	{
+		std::thread([a_task] {
+			for (;;) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(200));
+				if (g_installed) {
+					a_task->AddTask(new OneShotTask());  // F4SE runs it on the main thread, then deletes it
+				}
+			}
+		}).detach();
+	}
 
 	// ---- F4SE serialization (co-save) ------------------------------------------
 	struct F4SESerializationInterface;
@@ -245,7 +274,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("PrevisProbe 0.6");
+	logger::Info("PrevisProbe 0.7");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {
@@ -268,11 +297,14 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	auto* task = static_cast<F4SETaskInterface*>(a_f4se->QueryInterface(kInterface_Task));
-	if (task && task->interfaceVersion >= 2 && task->AddTaskPermanent) {
+	if (task && a_f4se->f4seVersion >= kF4SE_0_7_0 && task->AddTaskPermanent) {
 		task->AddTaskPermanent(&g_frameTask);
 		logger::Info("per-frame task registered (keeps previs off after cell reloads)");
+	} else if (task && task->AddTask) {
+		StartTaskPump(task);
+		logger::Info("older F4SE: using a 200 ms main-thread task instead of a per-frame task");
 	} else {
-		logger::Info("note: this F4SE has no permanent tasks; previs fix will not be re-applied after cell reloads");
+		logger::Info("note: no F4SE task interface; previs fix will not be re-applied after cell reloads");
 	}
 
 	auto* serial = static_cast<F4SESerializationInterface*>(a_f4se->QueryInterface(kInterface_Serialization));
