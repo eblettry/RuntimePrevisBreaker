@@ -126,6 +126,35 @@ namespace probe
 			       std::strcmp(name, "MISC") == 0 || std::strcmp(name, "FLOR") == 0;
 		}
 
+		// 3D state of a reference: "none", "visible" or "CULLED" (app-culled bit set).
+		enum class State3D
+		{
+			kNone,
+			kVisible,
+			kCulled
+		};
+
+		State3D Get3DState(const void* a_ref)
+		{
+			const void* obj3D = Ref3D(a_ref);
+			if (!obj3D) {
+				return State3D::kNone;
+			}
+			return (ReadOr<std::uint64_t>(obj3D, NiAVObject::flags, 0) & 1) ? State3D::kCulled : State3D::kVisible;
+		}
+
+		const char* StateName(State3D a_state)
+		{
+			switch (a_state) {
+			case State3D::kVisible:
+				return "visible";
+			case State3D::kCulled:
+				return "CULLED";
+			default:
+				return "none";
+			}
+		}
+
 		struct ArrayView
 		{
 			const void*   data{ nullptr };
@@ -175,6 +204,7 @@ namespace probe
 			std::uint32_t baseID{ 0 };
 			std::uint8_t  baseType{ 0 };
 			bool          had3D{ false };
+			bool          culled{ false };
 			std::string   chain;
 		};
 
@@ -332,6 +362,63 @@ namespace probe
 			logger::Info("    {}: scrapped ref FOUND in slot {} at entry offset {:#x}:{}", a_label, slot, offset, HexDump(entry, table.stride));
 		}
 
+		// CellCombinedRefs entries look like { u32 refFormID; u32 value; next* }.
+		// The value's low 30 bits are shared by groups of refs (probably the hash in
+		// the precombined mesh file name), the top 2 bits vary. List the scrapped
+		// ref's group and the 3D state of every member.
+		void DumpCombinedGroup(const void* a_cell, const void* a_ref)
+		{
+			const void* cellExtra = ReadPtr(a_cell, TESObjectCELL::extraList);
+			const auto  table = ReadHashTable(FindExtra(cellExtra, ExtraType::kCellCombinedRefs));
+			if (!table.Valid() || table.stride != 0x10) {
+				return;
+			}
+			const auto slot = FindInTable(table, 0, FormID(a_ref));
+			if (slot < 0) {
+				return;
+			}
+			const auto value = ReadOr<std::uint32_t>(table.entries, slot * table.stride + 4, 0);
+			const auto group = value & 0x3FFFFFFF;
+			logger::Info("    combined value {:08X} -> group {:08X}, top bits {}", value, group, value >> 30);
+
+			// formID -> ref for this cell.
+			std::unordered_map<std::uint32_t, const void*> byID;
+			const auto refs = ReadBSTArray(a_cell, TESObjectCELL::references);
+			for (std::uint32_t i = 0; i < refs.size; ++i) {
+				if (const void* ref = ReadPtr(refs.data, i * sizeof(void*))) {
+					byID[FormID(ref)] = ref;
+				}
+			}
+
+			std::uint32_t members = 0, counts[3]{}, notLoaded = 0;
+			std::string   lines;
+			for (std::uint32_t s = 0; s < table.capacity; ++s) {
+				if (!table.Occupied(s)) {
+					continue;
+				}
+				const auto id = ReadOr<std::uint32_t>(table.entries, s * table.stride, 0);
+				const auto v = ReadOr<std::uint32_t>(table.entries, s * table.stride + 4, 0);
+				if ((v & 0x3FFFFFFF) != group) {
+					continue;
+				}
+				++members;
+				const auto it = byID.find(id);
+				if (it == byID.end()) {
+					++notLoaded;
+					continue;
+				}
+				const auto st = Get3DState(it->second);
+				counts[static_cast<int>(st)]++;
+				if (members <= 40) {
+					const void* base = ReadPtr(it->second, TESObjectREFR::objectReference);
+					lines += std::format("\n        {:08X} base {} top={} 3D={} flags={}{}", id, FormLabel(base), v >> 30, StateName(st),
+						DecodeFormFlags(FormFlags(it->second)), it->second == a_ref ? "  <== scrapped" : "");
+				}
+			}
+			logger::Info("    group {:08X}: {} members (no3D={} visible={} culled={} not-in-cell={}){}",
+				group, members, counts[0], counts[1], counts[2], notLoaded, lines);
+		}
+
 		// Children of a node, two levels deep, so we can see where combined geometry hangs.
 		void DumpNodeTree(const void* a_node, int a_depth, int a_maxDepth, int& a_lines)
 		{
@@ -414,6 +501,8 @@ namespace probe
 					ReadOr<bool>(loaded, LOADED_CELL_DATA::combinedObjectsRegistered, false),
 					ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false));
 				if (a_detailed) {
+					logger::Info("    LOADED_CELL_DATA raw +0xB0..+0x220 (layout check):{}",
+						HexDump(static_cast<const std::byte*>(loaded) + 0xB0, 0x170));
 					const void* cell3D = ReadPtr(loaded, LOADED_CELL_DATA::cell3D);
 					logger::Info("    cell3D {} '{}' tree:", Hex(cell3D), NodeName(cell3D));
 					int lines = 0;
@@ -448,6 +537,24 @@ namespace probe
 			// precombine membership list we need.
 			const auto combinedTable = ReadHashTable(combinedRefs);
 			const auto previsTable = ReadHashTable(previsRefs);
+
+			// Census: 3D state of refs that ARE vs ARE NOT in CellCombinedRefs.
+			// Tells us how the engine hides precombined refs (no 3D, or culled 3D).
+			{
+				std::uint32_t in[3]{}, out[3]{};
+				for (std::uint32_t i = 0; i < refs.size; ++i) {
+					const void* ref = ReadPtr(refs.data, i * sizeof(void*));
+					if (!ref) {
+						continue;
+					}
+					const auto st = static_cast<int>(Get3DState(ref));
+					const bool member = FindInTable(combinedTable, 0, FormID(ref)) >= 0;
+					(member ? in : out)[st]++;
+				}
+				logger::Info("    census IN CellCombinedRefs:     no3D={} visible={} culled={}", in[0], in[1], in[2]);
+				logger::Info("    census NOT in CellCombinedRefs: no3D={} visible={} culled={}", out[0], out[1], out[2]);
+			}
+
 			std::uint32_t listed = 0, inCombined = 0, inPrevis = 0, plainInCombined = 0, plainChecked = 0;
 			logger::Info("    precombine candidates (formID base type pos | inCombinedRefs inPrevisRefs):");
 			for (std::uint32_t i = 0; i < refs.size; ++i) {
@@ -506,6 +613,7 @@ namespace probe
 					FormID(base),
 					FormType(base),
 					obj3D != nullptr,
+					Get3DState(ref) == State3D::kCulled,
 					obj3D ? ParentChain(obj3D) : std::string{}
 				};
 				++taken;
@@ -529,14 +637,15 @@ namespace probe
 			}
 
 			const void* obj3D = Ref3D(a_ref);
-			logger::Info("  3D now: {} {}", Hex(obj3D), obj3D ? ParentChain(obj3D) : "");
+			logger::Info("  3D now: {} {} nodeFlags={:#x}", Hex(obj3D), obj3D ? ParentChain(obj3D) : "",
+				ReadOr<std::uint64_t>(obj3D, NiAVObject::flags, 0));
 
 			{
 				std::scoped_lock lock{ g_lock };
 				const auto       it = g_snapshots.find(FormID(a_ref));
 				if (it != g_snapshots.end()) {
-					logger::Info("  before (workshop entry): had own 3D={} attached at: {}",
-						it->second.had3D ? "yes" : "NO", it->second.had3D ? it->second.chain : "-");
+					logger::Info("  before (workshop entry): had own 3D={}{} attached at: {}",
+						it->second.had3D ? "yes" : "NO", it->second.culled ? " (CULLED)" : "", it->second.had3D ? it->second.chain : "-");
 					if (!it->second.had3D && IsStaticLike(it->second.baseType)) {
 						logger::Info("  >>> LIKELY PRECOMBINED: static-type ref with no 3D of its own before scrapping");
 					}
@@ -562,6 +671,7 @@ namespace probe
 				const void* cellExtra = ReadPtr(cell, TESObjectCELL::extraList);
 				FindRefInTable("CellCombinedRefs", FindExtra(cellExtra, ExtraType::kCellCombinedRefs), a_ref);
 				FindRefInTable("CellPrevisRefs", FindExtra(cellExtra, ExtraType::kCellPrevisRefs), a_ref);
+				DumpCombinedGroup(cell, a_ref);
 			}
 			DumpCell(cell, "ref's cell, after event", false);
 		}

@@ -133,6 +133,7 @@ namespace game
 	{
 		constexpr std::size_t name = 0x10;    // BSFixedString (BSStringPool::Entry*)
 		constexpr std::size_t parent = 0x28;  // NiNode*
+		constexpr std::size_t flags = 0x108;  // u64; bit 0 = app-culled (hidden), as in Gamebryo
 	}
 
 	namespace NiNode
