@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(PrevisProbe VERSION 0.2.0 LANGUAGES CXX)
+project(PrevisProbe VERSION 0.3.0 LANGUAGES CXX)
 
 if(NOT WIN32)
 	message(FATAL_ERROR "F4SE plugins are Windows DLLs. Build with MSVC or clang-cl targeting Windows x64.")

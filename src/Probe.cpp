@@ -182,43 +182,182 @@ namespace probe
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
 
-		// ---- Searching the combined/previs extra data -------------------------
-		// We don't know these structures yet. Treat the bytes after the BSExtraData
-		// header as possible arrays and look for the scrapped reference (by pointer
-		// or by form ID). Any hit tells us where the engine records membership.
-		void ScanExtraForRef(const char* a_label, const void* a_extra, const void* a_ref)
+		// ---- The cell's CellCombinedRefs / CellPrevisRefs extra data -----------
+		// Probe 0.2 showed both are BSExtraData (0x18 bytes) followed by a
+		// BSTHashMap (BSTScatterTable):
+		//   +0x18 pad, +0x24 u32 capacity, +0x28 u32 free, +0x2C u32 good,
+		//   +0x30 sentinel*, +0x38 allocator pad, +0x40 entries*
+		// Each entry is { key, value, next* }, but the key/value types are unknown,
+		// so the entry size is inferred from where valid "next" pointers sit.
+		struct HashTable
 		{
-			if (!a_extra) {
-				return;
-			}
-			const auto refID = FormID(a_ref);
-			const auto refPtr = reinterpret_cast<std::uintptr_t>(a_ref);
+			const void*   entries{ nullptr };
+			std::uint64_t sentinel{ 0 };
+			std::uint32_t capacity{ 0 };
+			std::uint32_t used{ 0 };
+			std::size_t   stride{ 0 };  // 0 = could not infer
 
-			for (std::size_t off = 0x18; off <= 0x40; off += 8) {
-				const auto view = ReadBSTArray(a_extra, off);
-				if (!view.data || view.size == 0) {
+			[[nodiscard]] bool Valid() const noexcept { return entries && capacity && stride; }
+
+			[[nodiscard]] std::uint64_t Next(std::uint32_t a_slot) const noexcept
+			{
+				return ReadOr<std::uint64_t>(entries, a_slot * stride + stride - 8, 0);
+			}
+
+			[[nodiscard]] bool Occupied(std::uint32_t a_slot) const noexcept { return Next(a_slot) != 0; }
+		};
+
+		HashTable ReadHashTable(const void* a_extra)
+		{
+			HashTable table;
+			if (!a_extra) {
+				return table;
+			}
+			table.capacity = ReadOr<std::uint32_t>(a_extra, 0x24, 0);
+			const auto freeSlots = ReadOr<std::uint32_t>(a_extra, 0x28, 0);
+			table.sentinel = ReadOr<std::uint64_t>(a_extra, 0x30, 0);
+			table.entries = ReadPtr(a_extra, 0x40);
+			if (!table.entries || table.capacity == 0 || table.capacity > (1u << 24) ||
+				(table.capacity & (table.capacity - 1)) != 0 || freeSlots > table.capacity) {
+				table.capacity = 0;
+				return table;
+			}
+			table.used = table.capacity - freeSlots;
+
+			const auto base = reinterpret_cast<std::uint64_t>(table.entries);
+			const auto checkSlots = std::min<std::uint32_t>(table.capacity, 512);
+			for (std::size_t stride = 0x10; stride <= 0x48; stride += 8) {
+				const auto end = base + std::uint64_t{ table.capacity } * stride;
+				std::uint32_t occupied = 0;
+				bool          ok = true;
+				for (std::uint32_t i = 0; i < checkSlots && ok; ++i) {
+					std::uint64_t next = 0;
+					if (!SafeRead(table.entries, i * stride + stride - 8, next)) {
+						ok = false;
+						break;
+					}
+					if (next == 0) {
+						continue;  // empty slot
+					}
+					++occupied;
+					const bool inTable = next >= base && next < end && (next - base) % stride == 0;
+					ok = next == table.sentinel || inTable;
+				}
+				if (ok && occupied > 0) {
+					table.stride = stride;
+					break;
+				}
+			}
+			return table;
+		}
+
+		// Looks for a pointer or form ID inside the key/value part of every entry.
+		// Returns the slot index, or -1.
+		std::int64_t FindInTable(const HashTable& a_table, std::uint64_t a_ptr, std::uint32_t a_formID, std::size_t* a_offset = nullptr)
+		{
+			if (!a_table.Valid()) {
+				return -1;
+			}
+			for (std::uint32_t slot = 0; slot < a_table.capacity; ++slot) {
+				if (!a_table.Occupied(slot)) {
 					continue;
 				}
-				// Element size is unknown, so assume up to 16 bytes each and scan every 4 bytes.
-				const std::size_t limit = std::min<std::size_t>(std::size_t{ view.size } * 0x10, 0x40000);
-				for (std::size_t pos = 0; pos + 4 <= limit; pos += 4) {
-					std::uint64_t q = 0;
-					std::uint32_t d = 0;
-					if (pos % 8 == 0 && pos + 8 <= limit && SafeRead(view.data, pos, q) && q == refPtr) {
-						logger::Info("    {}: ref POINTER found (array guess @+{:#x}, size {}, byte {:#x})", a_label, off, view.size, pos);
-						return;
+				for (std::size_t off = 0; off + 4 <= a_table.stride - 8; off += 4) {
+					const std::size_t at = slot * a_table.stride + off;
+					std::uint64_t     q = 0;
+					std::uint32_t     d = 0;
+					if (a_ptr && off % 8 == 0 && SafeRead(a_table.entries, at, q) && q == a_ptr) {
+						if (a_offset) {
+							*a_offset = off;
+						}
+						return slot;
 					}
-					if (SafeRead(view.data, pos, d) && d == refID) {
-						logger::Info("    {}: ref FORMID found (array guess @+{:#x}, size {}, byte {:#x})", a_label, off, view.size, pos);
-						return;
+					if (a_formID && SafeRead(a_table.entries, at, d) && d == a_formID) {
+						if (a_offset) {
+							*a_offset = off;
+						}
+						return slot;
 					}
 				}
 			}
-			logger::Info("    {}: ref not found in any array-shaped field", a_label);
+			return -1;
+		}
+
+		void DescribeTable(const char* a_label, const void* a_extra)
+		{
+			if (!a_extra) {
+				logger::Info("    {}: none", a_label);
+				return;
+			}
+			const auto table = ReadHashTable(a_extra);
+			logger::Info("    {}: capacity={} used={} entries={} entrySize={}",
+				a_label, table.capacity, table.used, Hex(table.entries),
+				table.stride ? std::format("{:#x}", table.stride) : std::string("unknown"));
+			if (!table.Valid()) {
+				logger::Info("      raw header:{}", HexDump(a_extra, 0x48));
+				return;
+			}
+			int shown = 0;
+			for (std::uint32_t slot = 0; slot < table.capacity && shown < 6; ++slot) {
+				if (!table.Occupied(slot)) {
+					continue;
+				}
+				const auto* entry = static_cast<const std::byte*>(table.entries) + slot * table.stride;
+				std::string decoded;
+				// If the first qword is a form, name it; that's the most likely key type.
+				const void* maybeForm = ReadPtr(entry, 0);
+				const auto  type = FormType(maybeForm);
+				if (maybeForm && type < 159) {
+					decoded = std::format("  (first qword looks like form {})", FormLabel(maybeForm));
+				}
+				logger::Info("      slot {}:{}{}", slot, HexDump(entry, table.stride), decoded);
+				++shown;
+			}
+		}
+
+		void FindRefInTable(const char* a_label, const void* a_extra, const void* a_ref)
+		{
+			const auto table = ReadHashTable(a_extra);
+			if (!table.Valid()) {
+				logger::Info("    {}: table unreadable", a_label);
+				return;
+			}
+			std::size_t offset = 0;
+			const auto  slot = FindInTable(table, reinterpret_cast<std::uint64_t>(a_ref), FormID(a_ref), &offset);
+			if (slot < 0) {
+				logger::Info("    {}: scrapped ref NOT in table ({} entries)", a_label, table.used);
+				return;
+			}
+			const auto* entry = static_cast<const std::byte*>(table.entries) + slot * table.stride;
+			logger::Info("    {}: scrapped ref FOUND in slot {} at entry offset {:#x}:{}", a_label, slot, offset, HexDump(entry, table.stride));
+		}
+
+		// Children of a node, two levels deep, so we can see where combined geometry hangs.
+		void DumpNodeTree(const void* a_node, int a_depth, int a_maxDepth, int& a_lines)
+		{
+			if (!a_node || a_lines > 60) {
+				return;
+			}
+			const auto* arr = static_cast<const std::byte*>(a_node) + NiNode::children;
+			const void* data = ReadPtr(arr, NiTArray::data);
+			const auto  capacity = ReadOr<std::uint16_t>(arr, NiTArray::capacity, 0);
+			for (std::uint16_t i = 0; data && i < capacity && a_lines <= 60; ++i) {
+				const void* child = ReadPtr(data, i * sizeof(void*));
+				if (!child) {
+					continue;
+				}
+				auto name = NodeName(child);
+				logger::Info("      {}{} children={}", std::string(a_depth * 2, ' '),
+					name.empty() ? std::string("(unnamed)") : name, CountChildren(child));
+				++a_lines;
+				if (a_depth + 1 < a_maxDepth) {
+					DumpNodeTree(child, a_depth + 1, a_maxDepth, a_lines);
+				}
+			}
 		}
 
 		// ---- Dumps -------------------------------------------------------------
-		void DumpCell(const void* a_cell, const char* a_why)
+		void DumpCell(const void* a_cell, const char* a_why, bool a_detailed)
 		{
 			if (!a_cell) {
 				logger::Info("  cell: <none> ({})", a_why);
@@ -240,8 +379,14 @@ namespace probe
 			const void* extra = ReadPtr(a_cell, TESObjectCELL::extraList);
 			const void* combinedRefs = FindExtra(extra, ExtraType::kCellCombinedRefs);
 			const void* previsRefs = FindExtra(extra, ExtraType::kCellPrevisRefs);
-			logger::Info("    extra CellCombinedRefs={} {}", Hex(combinedRefs), combinedRefs ? HexDump(combinedRefs, 0x40) : "");
-			logger::Info("    extra CellPrevisRefs={} {}", Hex(previsRefs), previsRefs ? HexDump(previsRefs, 0x40) : "");
+			if (a_detailed) {
+				DescribeTable("CellCombinedRefs", combinedRefs);
+				DescribeTable("CellPrevisRefs", previsRefs);
+			} else {
+				const auto c = ReadHashTable(combinedRefs);
+				const auto p = ReadHashTable(previsRefs);
+				logger::Info("    CellCombinedRefs used={} / CellPrevisRefs used={}", c.used, p.used);
+			}
 
 			const void* loaded = ReadPtr(a_cell, TESObjectCELL::loadedData);
 			if (!loaded) {
@@ -268,6 +413,12 @@ namespace probe
 					ReadOr<std::uint32_t>(loaded, LOADED_CELL_DATA::combinedObjectsAttached, 0),
 					ReadOr<bool>(loaded, LOADED_CELL_DATA::combinedObjectsRegistered, false),
 					ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false));
+				if (a_detailed) {
+					const void* cell3D = ReadPtr(loaded, LOADED_CELL_DATA::cell3D);
+					logger::Info("    cell3D {} '{}' tree:", Hex(cell3D), NodeName(cell3D));
+					int lines = 0;
+					DumpNodeTree(cell3D, 0, 2, lines);
+				}
 			}
 
 			// Reference census.
@@ -287,6 +438,51 @@ namespace probe
 			}
 			logger::Info("    refs: {} total, {} with own 3D, {} static-type refs WITHOUT own 3D (precombine candidates)",
 				total, with3D, staticNo3D);
+
+			if (!a_detailed) {
+				return;
+			}
+
+			// List the candidates and check which of them the two tables know about.
+			// If the candidates are (mostly) in CellCombinedRefs, that table is the
+			// precombine membership list we need.
+			const auto combinedTable = ReadHashTable(combinedRefs);
+			const auto previsTable = ReadHashTable(previsRefs);
+			std::uint32_t listed = 0, inCombined = 0, inPrevis = 0, plainInCombined = 0, plainChecked = 0;
+			logger::Info("    precombine candidates (formID base type pos | inCombinedRefs inPrevisRefs):");
+			for (std::uint32_t i = 0; i < refs.size; ++i) {
+				const void* ref = ReadPtr(refs.data, i * sizeof(void*));
+				if (!ref) {
+					continue;
+				}
+				const void* base = ReadPtr(ref, TESObjectREFR::objectReference);
+				const auto  ptr = reinterpret_cast<std::uint64_t>(ref);
+				const auto  id = FormID(ref);
+				if (Ref3D(ref) || !IsStaticLike(FormType(base))) {
+					// Control group: a sample of ordinary refs, which should NOT be in the table.
+					if (plainChecked < 200) {
+						++plainChecked;
+						if (FindInTable(combinedTable, ptr, id) >= 0) {
+							++plainInCombined;
+						}
+					}
+					continue;
+				}
+				const bool c = FindInTable(combinedTable, ptr, id) >= 0;
+				const bool p = FindInTable(previsTable, ptr, id) >= 0;
+				inCombined += c;
+				inPrevis += p;
+				if (listed < 150) {
+					float pos[3]{};
+					SafeReadRaw(static_cast<const std::byte*>(ref) + TESObjectREFR::location, pos, sizeof(pos));
+					logger::Info("      {:08X} base {} ({:.0f}, {:.0f}, {:.0f}) | {} {}",
+						id, FormLabel(base), pos[0], pos[1], pos[2], c ? "YES" : "no", p ? "YES" : "no");
+					++listed;
+				}
+			}
+			logger::Info("    candidates in CellCombinedRefs: {}/{}   in CellPrevisRefs: {}/{}",
+				inCombined, staticNo3D, inPrevis, staticNo3D);
+			logger::Info("    control: ordinary refs (with own 3D) in CellCombinedRefs: {}/{}", plainInCombined, plainChecked);
 		}
 
 		void SnapshotCell(const void* a_cell)
@@ -328,6 +524,10 @@ namespace probe
 			logger::Info("{} ref {} base {} flags {} pos ({:.0f}, {:.0f}, {:.0f})",
 				a_what, FormLabel(a_ref), FormLabel(base), DecodeFormFlags(FormFlags(a_ref)), pos[0], pos[1], pos[2]);
 
+			if ((FormID(a_ref) >> 24) == 0xFF) {
+				logger::Info("  note: FF-prefixed = created in-game (player-built or spawned); cannot be part of a precombine");
+			}
+
 			const void* obj3D = Ref3D(a_ref);
 			logger::Info("  3D now: {} {}", Hex(obj3D), obj3D ? ParentChain(obj3D) : "");
 
@@ -360,10 +560,10 @@ namespace probe
 
 			if (cell) {
 				const void* cellExtra = ReadPtr(cell, TESObjectCELL::extraList);
-				ScanExtraForRef("CellCombinedRefs", FindExtra(cellExtra, ExtraType::kCellCombinedRefs), a_ref);
-				ScanExtraForRef("CellPrevisRefs", FindExtra(cellExtra, ExtraType::kCellPrevisRefs), a_ref);
+				FindRefInTable("CellCombinedRefs", FindExtra(cellExtra, ExtraType::kCellCombinedRefs), a_ref);
+				FindRefInTable("CellPrevisRefs", FindExtra(cellExtra, ExtraType::kCellPrevisRefs), a_ref);
 			}
-			DumpCell(cell, "ref's cell, after event");
+			DumpCell(cell, "ref's cell, after event", false);
 		}
 
 		// ---- Event sinks -------------------------------------------------------
@@ -401,7 +601,7 @@ namespace probe
 				logger::Info("WORKSHOP MODE {} workshop {}", a_event.start ? "ENTER" : "EXIT", FormLabel(a_event.workshop));
 				if (a_event.start) {
 					const void* cell = ReadPtr(a_event.workshop, TESObjectREFR::parentCell);
-					DumpCell(cell, "workshop's cell");
+					DumpCell(cell, "workshop's cell", true);
 					SnapshotCell(cell);
 				}
 				return BSEventNotifyControl::kContinue;
