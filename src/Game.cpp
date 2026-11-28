@@ -21,6 +21,88 @@ namespace game
 		}
 	}
 
+	bool SafeWriteRaw(void* a_dst, const void* a_src, std::size_t a_size) noexcept
+	{
+		if (!a_dst || reinterpret_cast<std::uintptr_t>(a_dst) < 0x10000) {
+			return false;
+		}
+		__try {
+			std::memcpy(a_dst, a_src, a_size);
+			return true;
+		} __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+			return false;
+		}
+	}
+
+	namespace
+	{
+		struct ExeRange
+		{
+			std::uintptr_t base{ 0 };
+			std::uintptr_t end{ 0 };
+		};
+
+		ExeRange GetExeRange() noexcept
+		{
+			static const ExeRange range = [] {
+				ExeRange r;
+				const auto  base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+				const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+				const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+				r.base = base;
+				r.end = base + nt->OptionalHeader.SizeOfImage;
+				return r;
+			}();
+			return range;
+		}
+	}
+
+	std::string RttiName(const void* a_object) noexcept
+	{
+		// object -> vtable -> CompleteObjectLocator (at vtable[-1]) -> TypeDescriptor -> ".?AVName@@"
+		const auto exe = GetExeRange();
+		const auto inExe = [&](std::uintptr_t a) { return a >= exe.base && a < exe.end; };
+
+		const auto vtable = reinterpret_cast<std::uintptr_t>(ReadPtr(a_object, 0));
+		if (!inExe(vtable)) {
+			return {};
+		}
+		const auto col = reinterpret_cast<std::uintptr_t>(ReadPtr(reinterpret_cast<const void*>(vtable - 8), 0));
+		if (!inExe(col) || ReadOr<std::uint32_t>(reinterpret_cast<const void*>(col), 0, 0) != 1) {
+			return {};
+		}
+		const auto tdRva = ReadOr<std::uint32_t>(reinterpret_cast<const void*>(col), 0x0C, 0);
+		const auto td = exe.base + tdRva;
+		if (!tdRva || !inExe(td)) {
+			return {};
+		}
+		char name[128]{};
+		if (!SafeReadRaw(reinterpret_cast<const void*>(td + 0x10), name, sizeof(name) - 1)) {
+			return {};
+		}
+		std::string mangled(name);
+		// ".?AVBSMultiBoundNode@@" -> "BSMultiBoundNode"; nested "Name@Outer@@" -> "Outer::Name"
+		if (mangled.rfind(".?A", 0) != 0 || mangled.size() < 6) {
+			return mangled;
+		}
+		mangled = mangled.substr(4);
+		if (const auto at = mangled.find("@@"); at != std::string::npos) {
+			mangled.resize(at);
+		}
+		std::string result;
+		std::size_t pos = mangled.size();
+		while (true) {
+			const auto at = mangled.rfind('@', pos == 0 ? 0 : pos - 1);
+			if (at == std::string::npos || pos == 0) {
+				result += mangled.substr(0, pos);
+				break;
+			}
+			result += mangled.substr(at + 1, pos - at - 1) + "::";
+			pos = at;
+		}
+		return result;
+	}
+
 	std::uint32_t FormID(const void* a_form) noexcept
 	{
 		return ReadOr<std::uint32_t>(a_form, TESForm::formID, 0);

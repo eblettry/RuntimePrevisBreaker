@@ -189,6 +189,13 @@ namespace game
 	std::uint8_t  FormType(const void* a_form) noexcept;
 	std::uint32_t FormFlags(const void* a_form) noexcept;
 
+	// Writes a_size bytes. Used only by the opt-in experiment. Returns false on access violation.
+	bool SafeWriteRaw(void* a_dst, const void* a_src, std::size_t a_size) noexcept;
+
+	// MSVC RTTI class name of a polymorphic engine object (e.g. "BSMultiBoundNode"),
+	// or "" if the object has no recognizable vtable inside Fallout4.exe.
+	std::string RttiName(const void* a_object) noexcept;
+
 	// Reads a BSFixedString (pointer to BSStringPool::Entry). Returns "" if empty or unreadable.
 	std::string FixedString(const void* a_entry) noexcept;
 

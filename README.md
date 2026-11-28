@@ -1,4 +1,4 @@
-# Previs Probe (research build 0.4)
+# Previs Probe (research build 0.5)
 
 An F4SE plugin that **watches** what happens to precombines and previs when you
 scrap settlement objects, and writes it all to a log. It changes nothing in the
@@ -46,6 +46,15 @@ Put `PrevisProbe.dll` in `Data/F4SE/Plugins/` (or install the zip with your mod 
      that causes previs problems when scrapped
 5. Note which objects caused flicker or holes, if any.
 6. Quit and send the log, along with your notes from step 5.
+
+## Experiment: per-cell previs off (opt-in)
+
+`Data/F4SE/Plugins/PrevisProbe.ini` has `bDisablePrevisOnScrap=0`. Set it to `1`
+and the plugin will, when you scrap an object that belongs to a precombine,
+clear that cell's visibility (previs) data so the renderer stops hiding objects
+based on stale data. This is the first feature that changes game memory:
+back up your save before trying it. The log says `EXPERIMENT: ...` each time
+it acts.
 
 ## What to look for in the log
 

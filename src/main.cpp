@@ -20,7 +20,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "PrevisProbe";
-	constexpr std::uint32_t kPluginVersion = 4;  // 0.4
+	constexpr std::uint32_t kPluginVersion = 5;  // 0.5
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -74,8 +74,12 @@ namespace
 			return;
 		}
 		installed = true;
+		// Data/F4SE/Plugins/PrevisProbe.ini  ->  [Experiment] bDisablePrevisOnScrap=1
+		const bool experiment = GetPrivateProfileIntW(L"Experiment", L"bDisablePrevisOnScrap", 0,
+									L".\\Data\\F4SE\\Plugins\\PrevisProbe.ini") != 0;
+		logger::Info("experiment bDisablePrevisOnScrap = {}", experiment ? "ON (will modify cell previs)" : "off (read-only)");
 		logger::Info("game data ready, installing event sinks");
-		if (probe::Install()) {
+		if (probe::Install(experiment)) {
 			logger::Info("ready. Enter workshop mode and scrap something.");
 		} else {
 			logger::Info("some sinks failed to install; the log above says which.");
@@ -135,7 +139,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("PrevisProbe 0.4 (research build: read-only, logs only)");
+	logger::Info("PrevisProbe 0.5 (research build)");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

@@ -208,6 +208,7 @@ namespace probe
 			std::string   chain;
 		};
 
+		bool                                           g_disablePrevisOnScrap = false;
 		std::mutex                                     g_lock;
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
@@ -434,8 +435,8 @@ namespace probe
 					continue;
 				}
 				auto name = NodeName(child);
-				logger::Info("      {}{} children={}", std::string(a_depth * 2, ' '),
-					name.empty() ? std::string("(unnamed)") : name, CountChildren(child));
+				logger::Info("      {}{} <{}> children={}", std::string(a_depth * 2, ' '),
+					name.empty() ? std::string("(unnamed)") : name, RttiName(child), CountChildren(child));
 				++a_lines;
 				if (a_depth + 1 < a_maxDepth) {
 					DumpNodeTree(child, a_depth + 1, a_maxDepth, a_lines);
@@ -457,11 +458,22 @@ namespace probe
 				FormLabel(a_cell), a_why, interior ? "interior" : "exterior",
 				ReadOr<std::uint8_t>(a_cell, TESObjectCELL::cellState, 0xFF),
 				FormLabel(ReadPtr(a_cell, TESObjectCELL::worldSpace)));
-			logger::Info("    previs: rootVisibilityCell={:08X} visCalcDate={} preCombineDate={} visibilityData={}",
+			const void* visData = ReadPtr(a_cell, TESObjectCELL::visibilityData);
+			logger::Info("    previs: rootVisibilityCell={:08X} visCalcDate={} preCombineDate={} visibilityData={} <{}>",
 				ReadOr<std::uint32_t>(a_cell, TESObjectCELL::rootVisibilityCellID, 0),
 				ReadOr<std::uint16_t>(a_cell, TESObjectCELL::visCalcDate, 0),
 				ReadOr<std::uint16_t>(a_cell, TESObjectCELL::preCombineDate, 0),
-				Hex(ReadPtr(a_cell, TESObjectCELL::visibilityData)));
+				Hex(visData), visData ? RttiName(visData) : "");
+			if (a_detailed && visData) {
+				logger::Info("    visibilityData raw:{}", HexDump(visData, 0x60));
+				for (std::size_t off = 0; off < 0x60; off += 8) {
+					const void* p = ReadPtr(visData, off);
+					auto        name = RttiName(p);
+					if (!name.empty()) {
+						logger::Info("      visibilityData+{:#x} -> {} <{}>", off, Hex(p), name);
+					}
+				}
+			}
 
 			const void* extra = ReadPtr(a_cell, TESObjectCELL::extraList);
 			const void* combinedRefs = FindExtra(extra, ExtraType::kCellCombinedRefs);
@@ -622,6 +634,29 @@ namespace probe
 			logger::Info("  snapshot: stored {} refs of cell {:08X}", taken, cellID);
 		}
 
+		// EXPERIMENT (opt-in): clear the cell's visibilityData pointer so the renderer
+		// has no previs data for it. The old object is not freed (renderer threads may
+		// still hold it), so this leaks a little memory per cell, which is fine for a test.
+		void DisableCellPrevis(const void* a_cell, const void* a_ref)
+		{
+			const void* cellExtra = ReadPtr(a_cell, TESObjectCELL::extraList);
+			const auto  table = ReadHashTable(FindExtra(cellExtra, ExtraType::kCellCombinedRefs));
+			if (FindInTable(table, 0, FormID(a_ref)) < 0) {
+				logger::Info("  EXPERIMENT: scrapped ref is not precombined, previs left alone");
+				return;
+			}
+			auto*       slot = const_cast<std::byte*>(static_cast<const std::byte*>(a_cell)) + TESObjectCELL::visibilityData;
+			const void* old = ReadPtr(a_cell, TESObjectCELL::visibilityData);
+			if (!old) {
+				logger::Info("  EXPERIMENT: cell {:08X} already has no visibilityData", FormID(a_cell));
+				return;
+			}
+			const void* null = nullptr;
+			const bool  ok = SafeWriteRaw(slot, &null, sizeof(null));
+			logger::Info("  EXPERIMENT: cleared visibilityData of cell {:08X} (was {} <{}>): {}",
+				FormID(a_cell), Hex(old), RttiName(old), ok ? "OK" : "FAILED");
+		}
+
 		void DumpRef(const void* a_ref, const char* a_what)
 		{
 			const void* base = ReadPtr(a_ref, TESObjectREFR::objectReference);
@@ -672,6 +707,9 @@ namespace probe
 				FindRefInTable("CellCombinedRefs", FindExtra(cellExtra, ExtraType::kCellCombinedRefs), a_ref);
 				FindRefInTable("CellPrevisRefs", FindExtra(cellExtra, ExtraType::kCellPrevisRefs), a_ref);
 				DumpCombinedGroup(cell, a_ref);
+				if (g_disablePrevisOnScrap) {
+					DisableCellPrevis(cell, a_ref);
+				}
 			}
 			DumpCell(cell, "ref's cell, after event", false);
 		}
@@ -738,8 +776,9 @@ namespace probe
 		}
 	}
 
-	bool Install()
+	bool Install(bool a_disablePrevisOnScrap)
 	{
+		g_disablePrevisOnScrap = a_disablePrevisOnScrap;
 		bool ok = true;
 		ok &= Register("Workshop::RegisterForItemDestroyed", kRegisterForItemDestroyed, &g_destroyedSink);
 		ok &= Register("Workshop::RegisterForItemPlaced", kRegisterForItemPlaced, &g_placedSink);
