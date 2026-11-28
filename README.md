@@ -1,15 +1,10 @@
 # Previs Probe 0.6
 
-An F4SE plugin that **watches** what happens to precombines and previs when you
-scrap settlement objects, and writes it all to a log. It changes nothing in the
-game. Its job is to answer the questions a real fix depends on:
-
-1. Can a scrapped object be identified as part of a precombine at runtime?
-2. Where does the engine keep track of that (cell extra data? node tree?)
-3. What does the cell's previs/precombine state look like before and after?
-
-The logs it produces are the input for the next step: a plugin that turns
-previs/precombines off for just the affected cell.
+An F4SE plugin that fixes the flickering, disappearing buildings and holes you
+get after scrapping settlement objects that previs/precombines depended on.
+It does this by switching previs off for only the affected cells (see
+"The fix" below). It also logs what it finds, which is how the fix was
+worked out.
 
 ## Supported game versions
 
