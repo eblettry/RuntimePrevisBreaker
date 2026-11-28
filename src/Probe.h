@@ -1,10 +1,31 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 namespace probe
 {
+	struct Config
+	{
+		// 0 = never touch previs, 1 = only when a precombined object is scrapped,
+		// 2 = when any static/building-type object is scrapped (default).
+		int  scrapMode{ 2 };
+		// Also switch previs off for loaded cells whose precombines were already
+		// broken (a precombined object in them is disabled or deleted).
+		bool autoDetect{ true };
+		// Detailed research dumps in the log.
+		bool verbose{ true };
+	};
+
 	// Registers the workshop event sinks. Call once, after game data is ready.
-	// Returns false if any registration function could not be resolved.
-	// a_disablePrevisOnScrap enables the experiment: after scrapping an object that
-	// belongs to a precombine, clear that cell's visibilityData pointer.
-	bool Install(bool a_disablePrevisOnScrap);
+	bool Install(const Config& a_config);
+
+	// Main thread, once per frame (F4SE permanent task). Keeps previs off for
+	// marked cells after they reload, and runs auto-detection.
+	void OnFrame();
+
+	// Co-save support: cell form IDs that have previs switched off.
+	std::vector<std::uint32_t> GetMarkedCellIDs();
+	void                       AddMarkedCellIDs(const std::vector<std::uint32_t>& a_ids);
+	void                       Revert();
 }

@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -20,7 +21,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "PrevisProbe";
-	constexpr std::uint32_t kPluginVersion = 5;  // 0.5
+	constexpr std::uint32_t kPluginVersion = 6;  // 0.6
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -58,7 +59,108 @@ namespace
 	};
 
 	constexpr std::uint32_t kInterface_Messaging = 1;
+	constexpr std::uint32_t kInterface_Serialization = 4;
+	constexpr std::uint32_t kInterface_Task = 5;
 	constexpr std::uint32_t kMessage_GameDataReady = 10;
+
+	// ---- F4SE task interface: run code on the main thread every frame ----------
+	class ITaskDelegate
+	{
+	public:
+		virtual ~ITaskDelegate() = default;
+		virtual void Run() = 0;
+	};
+
+	struct F4SETaskInterface
+	{
+		std::uint32_t interfaceVersion;
+		void (*AddTask)(ITaskDelegate*);
+		void (*AddUITask)(ITaskDelegate*);
+		void (*AddTaskPermanent)(ITaskDelegate*);  // interface version 2+
+	};
+
+	bool g_installed = false;
+
+	class FrameTask final : public ITaskDelegate
+	{
+	public:
+		void Run() override
+		{
+			if (g_installed) {
+				probe::OnFrame();
+			}
+		}
+	};
+
+	FrameTask g_frameTask;
+
+	// ---- F4SE serialization (co-save) ------------------------------------------
+	struct F4SESerializationInterface;
+	using SerializationCallback = void (*)(const F4SESerializationInterface*);
+
+	struct F4SESerializationInterface
+	{
+		std::uint32_t version;
+		void (*SetUniqueID)(std::uint32_t, std::uint32_t);
+		void (*SetRevertCallback)(std::uint32_t, SerializationCallback);
+		void (*SetSaveCallback)(std::uint32_t, SerializationCallback);
+		void (*SetLoadCallback)(std::uint32_t, SerializationCallback);
+		void (*SetFormDeleteCallback)(std::uint32_t, void*);
+		bool (*WriteRecord)(std::uint32_t, std::uint32_t, const void*, std::uint32_t);
+		bool (*OpenRecord)(std::uint32_t, std::uint32_t);
+		bool (*WriteRecordData)(const void*, std::uint32_t);
+		bool (*GetNextRecordInfo)(std::uint32_t*, std::uint32_t*, std::uint32_t*);
+		std::uint32_t (*ReadRecordData)(void*, std::uint32_t);
+		bool (*ResolveHandle)(std::uint64_t, std::uint64_t*);
+		bool (*ResolveFormID)(std::uint32_t, std::uint32_t*);
+	};
+
+	constexpr std::uint32_t kUniqueID = 'PVPB';
+	constexpr std::uint32_t kRecordCells = 'CELS';
+	constexpr std::uint32_t kRecordVersion = 1;
+
+	void OnSave(const F4SESerializationInterface* a_intfc)
+	{
+		const auto ids = probe::GetMarkedCellIDs();
+		if (a_intfc->OpenRecord(kRecordCells, kRecordVersion)) {
+			const auto count = static_cast<std::uint32_t>(ids.size());
+			a_intfc->WriteRecordData(&count, sizeof(count));
+			if (count) {
+				a_intfc->WriteRecordData(ids.data(), count * sizeof(std::uint32_t));
+			}
+		}
+		logger::Info("co-save: saved {} cell(s) with previs off", ids.size());
+	}
+
+	void OnLoad(const F4SESerializationInterface* a_intfc)
+	{
+		probe::Revert();
+		std::uint32_t type = 0, version = 0, length = 0;
+		while (a_intfc->GetNextRecordInfo(&type, &version, &length)) {
+			if (type != kRecordCells || version != kRecordVersion) {
+				continue;
+			}
+			std::uint32_t count = 0;
+			a_intfc->ReadRecordData(&count, sizeof(count));
+			std::vector<std::uint32_t> ids;
+			for (std::uint32_t i = 0; i < count && i < 100'000; ++i) {
+				std::uint32_t oldID = 0, newID = 0;
+				if (a_intfc->ReadRecordData(&oldID, sizeof(oldID)) != sizeof(oldID)) {
+					break;
+				}
+				if (a_intfc->ResolveFormID(oldID, &newID)) {  // handles load-order changes
+					ids.push_back(newID);
+				}
+			}
+			probe::AddMarkedCellIDs(ids);
+			logger::Info("co-save: loaded {} cell(s) with previs off", ids.size());
+		}
+	}
+
+	void OnRevert(const F4SESerializationInterface*)
+	{
+		probe::Revert();
+	}
 
 	void OnF4SEMessage(F4SEMessage* a_msg)
 	{
@@ -74,12 +176,16 @@ namespace
 			return;
 		}
 		installed = true;
-		// Data/F4SE/Plugins/PrevisProbe.ini  ->  [Experiment] bDisablePrevisOnScrap=1
-		const bool experiment = GetPrivateProfileIntW(L"Experiment", L"bDisablePrevisOnScrap", 0,
-									L".\\Data\\F4SE\\Plugins\\PrevisProbe.ini") != 0;
-		logger::Info("experiment bDisablePrevisOnScrap = {}", experiment ? "ON (will modify cell previs)" : "off (read-only)");
+		// Data/F4SE/Plugins/PrevisProbe.ini
+		constexpr auto ini = L".\\Data\\F4SE\\Plugins\\PrevisProbe.ini";
+		probe::Config config;
+		config.scrapMode = static_cast<int>(GetPrivateProfileIntW(L"Fix", L"iScrapMode", 2, ini));
+		config.autoDetect = GetPrivateProfileIntW(L"Fix", L"bAutoDetectBrokenCells", 1, ini) != 0;
+		config.verbose = GetPrivateProfileIntW(L"Log", L"bVerbose", 1, ini) != 0;
 		logger::Info("game data ready, installing event sinks");
-		if (probe::Install(experiment)) {
+		const bool ok = probe::Install(config);
+		g_installed = true;
+		if (ok) {
 			logger::Info("ready. Enter workshop mode and scrap something.");
 		} else {
 			logger::Info("some sinks failed to install; the log above says which.");
@@ -139,7 +245,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("PrevisProbe 0.5 (research build)");
+	logger::Info("PrevisProbe 0.6");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {
@@ -159,6 +265,25 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	if (!messaging || !messaging->RegisterListener(a_f4se->GetPluginHandle(), "F4SE", OnF4SEMessage)) {
 		logger::Info("ERROR: could not register for F4SE messages");
 		return false;
+	}
+
+	auto* task = static_cast<F4SETaskInterface*>(a_f4se->QueryInterface(kInterface_Task));
+	if (task && task->interfaceVersion >= 2 && task->AddTaskPermanent) {
+		task->AddTaskPermanent(&g_frameTask);
+		logger::Info("per-frame task registered (keeps previs off after cell reloads)");
+	} else {
+		logger::Info("note: this F4SE has no permanent tasks; previs fix will not be re-applied after cell reloads");
+	}
+
+	auto* serial = static_cast<F4SESerializationInterface*>(a_f4se->QueryInterface(kInterface_Serialization));
+	if (serial) {
+		const auto handle = a_f4se->GetPluginHandle();
+		serial->SetUniqueID(handle, kUniqueID);
+		serial->SetSaveCallback(handle, OnSave);
+		serial->SetLoadCallback(handle, OnLoad);
+		serial->SetRevertCallback(handle, OnRevert);
+	} else {
+		logger::Info("note: no serialization interface; fixed cells will not be remembered across saves");
 	}
 
 	return true;

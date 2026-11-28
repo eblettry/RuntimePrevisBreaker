@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -46,6 +47,21 @@ namespace probe
 		constexpr IDPair kRegisterForItemDestroyed{ 1367004, 2194930 };
 		constexpr IDPair kRegisterForItemPlaced{ 849008, 2194926 };
 		constexpr IDPair kRegisterForWorkshopModeEvent{ 275798, 2194946 };
+		constexpr IDPair kTESSingleton{ 0, 2698044 };  // TES* global; Old-Gen ID not known yet
+
+		namespace TES
+		{
+			constexpr std::size_t gridCells = 0x18;     // GridCellArray*
+			constexpr std::size_t interiorCell = 0x58;  // TESObjectCELL*
+		}
+
+		namespace GridCellArray
+		{
+			constexpr std::size_t dimension = 0x10;  // u32
+			constexpr std::size_t cells = 0x18;      // TESObjectCELL*[dimension * dimension]
+		}
+
+		constexpr std::uint8_t kFormTypeCELL = 63;
 
 		// ---- Formatting helpers --------------------------------------------
 		std::string Hex(const void* a_ptr)
@@ -208,8 +224,10 @@ namespace probe
 			std::string   chain;
 		};
 
-		bool                                           g_disablePrevisOnScrap = false;
+		Config                                         g_config;
 		std::mutex                                     g_lock;
+		std::unordered_set<std::uint32_t>              g_markedCells;   // cell formIDs with previs switched off
+		std::unordered_set<const void*>                g_checkedCells;  // auto-detect: already evaluated this session
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
 
@@ -634,27 +652,114 @@ namespace probe
 			logger::Info("  snapshot: stored {} refs of cell {:08X}", taken, cellID);
 		}
 
-		// EXPERIMENT (opt-in): clear the cell's visibilityData pointer so the renderer
-		// has no previs data for it. The old object is not freed (renderer threads may
-		// still hold it), so this leaks a little memory per cell, which is fine for a test.
-		void DisableCellPrevis(const void* a_cell, const void* a_ref)
+		// ---- The fix: per-cell previs off ------------------------------------------
+		// Clearing TESObjectCELL::visibilityData (the cell's loaded previs data:
+		// an archive reader plus BSMultiBoundNodes) stops the renderer from culling
+		// with stale previs in that cell. Probe 0.5 confirmed it fixes the flicker.
+		// The old object is not freed, since renderer threads may still hold it.
+		bool ClearPrevis(const void* a_cell, const char* a_why)
+		{
+			const void* old = ReadPtr(a_cell, TESObjectCELL::visibilityData);
+			if (!old) {
+				return false;
+			}
+			auto*       slot = const_cast<std::byte*>(static_cast<const std::byte*>(a_cell)) + TESObjectCELL::visibilityData;
+			const void* null = nullptr;
+			const bool  ok = SafeWriteRaw(slot, &null, sizeof(null));
+			logger::Info("FIX: previs OFF for cell {:08X} ({}){}", FormID(a_cell), a_why, ok ? "" : " - WRITE FAILED");
+			return ok;
+		}
+
+		void MarkCell(const void* a_cell, const char* a_why)
+		{
+			if (!a_cell || FormType(a_cell) != kFormTypeCELL) {
+				return;
+			}
+			{
+				std::scoped_lock lock{ g_lock };
+				g_markedCells.insert(FormID(a_cell));
+			}
+			if (!ClearPrevis(a_cell, a_why)) {
+				logger::Info("FIX: cell {:08X} marked ({}); it has no previs loaded right now", FormID(a_cell), a_why);
+			}
+		}
+
+		void HandleScrap(const void* a_ref)
+		{
+			const void* cell = ReadPtr(a_ref, TESObjectREFR::parentCell);
+			if (!cell || g_config.scrapMode <= 0) {
+				return;
+			}
+			const void* cellExtra = ReadPtr(cell, TESObjectCELL::extraList);
+			const auto  table = ReadHashTable(FindExtra(cellExtra, ExtraType::kCellCombinedRefs));
+			const bool  precombined = FindInTable(table, 0, FormID(a_ref)) >= 0;
+			const bool  staticLike = IsStaticLike(FormType(ReadPtr(a_ref, TESObjectREFR::objectReference)));
+
+			if (precombined) {
+				MarkCell(cell, "scrapped a precombined object");
+			} else if (g_config.scrapMode >= 2 && staticLike) {
+				MarkCell(cell, "scrapped a building/static object");
+			} else if (g_config.verbose) {
+				logger::Info("FIX: scrapped object is not precombined or static; previs left alone");
+			}
+		}
+
+		// A cell's precombines are broken if a ref listed in CellCombinedRefs is
+		// disabled or deleted (scrapped earlier, or removed by a mod).
+		bool IsBrokenCell(const void* a_cell, std::uint32_t& a_brokenRef)
 		{
 			const void* cellExtra = ReadPtr(a_cell, TESObjectCELL::extraList);
 			const auto  table = ReadHashTable(FindExtra(cellExtra, ExtraType::kCellCombinedRefs));
-			if (FindInTable(table, 0, FormID(a_ref)) < 0) {
-				logger::Info("  EXPERIMENT: scrapped ref is not precombined, previs left alone");
+			if (!table.Valid() || table.stride != 0x10) {
+				return false;
+			}
+			std::unordered_set<std::uint32_t> members;
+			members.reserve(table.used);
+			for (std::uint32_t s = 0; s < table.capacity; ++s) {
+				if (table.Occupied(s)) {
+					members.insert(ReadOr<std::uint32_t>(table.entries, s * table.stride, 0));
+				}
+			}
+			const auto refs = ReadBSTArray(a_cell, TESObjectCELL::references);
+			for (std::uint32_t i = 0; i < refs.size; ++i) {
+				const void* ref = ReadPtr(refs.data, i * sizeof(void*));
+				if (!ref) {
+					continue;
+				}
+				const auto flags = FormFlags(ref);
+				if ((flags & (TESForm::kDeleted | TESForm::kInitiallyDisabled)) && members.contains(FormID(ref))) {
+					a_brokenRef = FormID(ref);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		void VisitLoadedCells(const std::function<void(const void*)>& a_visit)
+		{
+			static const std::uintptr_t tesGlobal = addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng);
+			if (!tesGlobal) {
 				return;
 			}
-			auto*       slot = const_cast<std::byte*>(static_cast<const std::byte*>(a_cell)) + TESObjectCELL::visibilityData;
-			const void* old = ReadPtr(a_cell, TESObjectCELL::visibilityData);
-			if (!old) {
-				logger::Info("  EXPERIMENT: cell {:08X} already has no visibilityData", FormID(a_cell));
+			const void* tes = ReadPtr(reinterpret_cast<const void*>(tesGlobal), 0);
+			if (!tes) {
 				return;
 			}
-			const void* null = nullptr;
-			const bool  ok = SafeWriteRaw(slot, &null, sizeof(null));
-			logger::Info("  EXPERIMENT: cleared visibilityData of cell {:08X} (was {} <{}>): {}",
-				FormID(a_cell), Hex(old), RttiName(old), ok ? "OK" : "FAILED");
+			const void* grid = ReadPtr(tes, TES::gridCells);
+			const auto  dim = ReadOr<std::uint32_t>(grid, GridCellArray::dimension, 0);
+			const void* cells = ReadPtr(grid, GridCellArray::cells);
+			if (cells && dim > 0 && dim <= 16) {
+				for (std::uint32_t i = 0; i < dim * dim; ++i) {
+					const void* cell = ReadPtr(cells, i * sizeof(void*));
+					if (cell && FormType(cell) == kFormTypeCELL) {
+						a_visit(cell);
+					}
+				}
+			}
+			const void* interior = ReadPtr(tes, TES::interiorCell);
+			if (interior && FormType(interior) == kFormTypeCELL) {
+				a_visit(interior);
+			}
 		}
 
 		void DumpRef(const void* a_ref, const char* a_what)
@@ -707,9 +812,6 @@ namespace probe
 				FindRefInTable("CellCombinedRefs", FindExtra(cellExtra, ExtraType::kCellCombinedRefs), a_ref);
 				FindRefInTable("CellPrevisRefs", FindExtra(cellExtra, ExtraType::kCellPrevisRefs), a_ref);
 				DumpCombinedGroup(cell, a_ref);
-				if (g_disablePrevisOnScrap) {
-					DisableCellPrevis(cell, a_ref);
-				}
 			}
 			DumpCell(cell, "ref's cell, after event", false);
 		}
@@ -720,9 +822,15 @@ namespace probe
 		public:
 			BSEventNotifyControl ProcessEvent(const ItemDestroyedEvent& a_event, void*) override
 			{
-				logger::Info("==================================================================");
-				DumpRef(a_event.objectDestroyed, "SCRAPPED");
-				logger::Info("  workshop: {}", FormLabel(a_event.workshop));
+				if (g_config.verbose) {
+					logger::Info("==================================================================");
+					DumpRef(a_event.objectDestroyed, "SCRAPPED");
+					logger::Info("  workshop: {}", FormLabel(a_event.workshop));
+				} else {
+					logger::Info("SCRAPPED {} base {}", FormLabel(a_event.objectDestroyed),
+						FormLabel(ReadPtr(a_event.objectDestroyed, TESObjectREFR::objectReference)));
+				}
+				HandleScrap(a_event.objectDestroyed);
 				return BSEventNotifyControl::kContinue;
 			}
 		};
@@ -749,8 +857,10 @@ namespace probe
 				logger::Info("WORKSHOP MODE {} workshop {}", a_event.start ? "ENTER" : "EXIT", FormLabel(a_event.workshop));
 				if (a_event.start) {
 					const void* cell = ReadPtr(a_event.workshop, TESObjectREFR::parentCell);
-					DumpCell(cell, "workshop's cell", true);
-					SnapshotCell(cell);
+					if (g_config.verbose) {
+						DumpCell(cell, "workshop's cell", true);
+						SnapshotCell(cell);
+					}
 				}
 				return BSEventNotifyControl::kContinue;
 			}
@@ -776,9 +886,74 @@ namespace probe
 		}
 	}
 
-	bool Install(bool a_disablePrevisOnScrap)
+	void OnFrame()
 	{
-		g_disablePrevisOnScrap = a_disablePrevisOnScrap;
+		static std::uint32_t frame = 0;
+		++frame;
+
+		std::unordered_set<std::uint32_t> marked;
+		{
+			std::scoped_lock lock{ g_lock };
+			marked = g_markedCells;
+		}
+
+		VisitLoadedCells([&](const void* a_cell) {
+			// Keep previs off in marked cells: the game reloads it when the cell reloads.
+			if (marked.contains(FormID(a_cell))) {
+				ClearPrevis(a_cell, "re-applied after cell load");
+				return;
+			}
+
+			// Auto-detect cells broken before this plugin was installed. Check each
+			// cell once per session, after its refs have finished loading.
+			if (!g_config.autoDetect || frame % 30 != 0) {
+				return;
+			}
+			const void* loaded = ReadPtr(a_cell, TESObjectCELL::loadedData);
+			if (!loaded || !ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false) ||
+				!ReadPtr(a_cell, TESObjectCELL::visibilityData)) {
+				return;
+			}
+			{
+				std::scoped_lock lock{ g_lock };
+				if (!g_checkedCells.insert(a_cell).second) {
+					return;
+				}
+			}
+			std::uint32_t brokenRef = 0;
+			if (IsBrokenCell(a_cell, brokenRef)) {
+				const auto why = std::format("auto-detected: precombined ref {:08X} is disabled/deleted", brokenRef);
+				MarkCell(a_cell, why.c_str());
+			}
+		});
+	}
+
+	std::vector<std::uint32_t> GetMarkedCellIDs()
+	{
+		std::scoped_lock lock{ g_lock };
+		return { g_markedCells.begin(), g_markedCells.end() };
+	}
+
+	void AddMarkedCellIDs(const std::vector<std::uint32_t>& a_ids)
+	{
+		std::scoped_lock lock{ g_lock };
+		g_markedCells.insert(a_ids.begin(), a_ids.end());
+	}
+
+	void Revert()
+	{
+		std::scoped_lock lock{ g_lock };
+		g_markedCells.clear();
+		g_checkedCells.clear();
+	}
+
+	bool Install(const Config& a_config)
+	{
+		g_config = a_config;
+		logger::Info("config: scrapMode={} autoDetect={} verbose={}", g_config.scrapMode, g_config.autoDetect, g_config.verbose);
+		if (!addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng)) {
+			logger::Info("note: loaded-cell list not available on this game version; the fix will not survive cell reloads");
+		}
 		bool ok = true;
 		ok &= Register("Workshop::RegisterForItemDestroyed", kRegisterForItemDestroyed, &g_destroyedSink);
 		ok &= Register("Workshop::RegisterForItemPlaced", kRegisterForItemPlaced, &g_placedSink);
