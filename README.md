@@ -1,4 +1,4 @@
-# Previs Probe 0.7
+# Previs Probe 0.7.1
 
 An F4SE plugin that fixes the flickering, disappearing buildings and holes you
 get after scrapping settlement objects that previs/precombines depended on.

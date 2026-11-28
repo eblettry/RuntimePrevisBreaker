@@ -23,7 +23,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "PrevisProbe";
-	constexpr std::uint32_t kPluginVersion = 7;  // 0.7
+	constexpr std::uint32_t kPluginVersion = 8;  // 0.7.1
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -274,7 +274,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("PrevisProbe 0.7");
+	logger::Info("PrevisProbe 0.7.1");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

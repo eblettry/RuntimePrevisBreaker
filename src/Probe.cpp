@@ -228,8 +228,7 @@ namespace probe
 
 		Config                                         g_config;
 		std::mutex                                     g_lock;
-		std::unordered_map<std::uint32_t, const void*> g_markedCells;   // cell formID -> cell (null until found)
-		bool                                           g_needResolve = false;
+		std::unordered_set<std::uint32_t>              g_markedCells;   // cell formIDs with previs switched off
 		std::unordered_set<const void*>                g_checkedCells;  // auto-detect: already evaluated this session
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
@@ -303,6 +302,25 @@ namespace probe
 			}
 			return table;
 		}
+
+		// CRC32 (poly 0xEDB88320, init 0, no final xor) over the key bytes: the hash
+		// BSTHashMap uses for integer keys (CommonLibF4 BSCRC32).
+		std::uint32_t BSCRC32(std::uint32_t a_key)
+		{
+			std::uint32_t hash = 0;
+			for (int i = 0; i < 4; ++i) {
+				hash ^= (a_key >> (i * 8)) & 0xFF;
+				for (int bit = 0; bit < 8; ++bit) {
+					hash = (hash >> 1) ^ (0xEDB88320u & (0u - (hash & 1)));
+				}
+			}
+			return hash;
+		}
+
+		// Looks a form up in the game's global form table (BSTHashMap<u32, TESForm*>,
+		// entries { u32 key; TESForm* value @8; next* @0x10 }). Only live forms are in
+		// it, so the result is never a freed object. Returns null if not found.
+		const void* LookupForm(std::uint32_t a_formID);
 
 		// The cell extra data is a BSExtraData header (0x18 bytes) followed by the map.
 		HashTable ReadHashTable(const void* a_extra)
@@ -667,8 +685,39 @@ namespace probe
 		// an archive reader plus BSMultiBoundNodes) stops the renderer from culling
 		// with stale previs in that cell. Probe 0.5 confirmed it fixes the flicker.
 		// The old object is not freed, since renderer threads may still hold it.
+		const void* LookupForm(std::uint32_t a_formID)
+		{
+			static const std::uintptr_t allFormsGlobal = addrlib::Get().Address(kAllForms.og, kAllForms.ng);
+			const void* map = allFormsGlobal ? ReadPtr(reinterpret_cast<const void*>(allFormsGlobal), 0) : nullptr;
+			if (!map) {
+				return nullptr;
+			}
+			const auto  capacity = ReadOr<std::uint32_t>(map, 0x0C, 0);
+			const auto  sentinel = ReadPtr(map, 0x18);
+			const void* entries = ReadPtr(map, 0x28);
+			if (!entries || capacity == 0 || (capacity & (capacity - 1)) != 0) {
+				return nullptr;
+			}
+			constexpr std::size_t kStride = 0x18;
+			const void* entry = static_cast<const std::byte*>(entries) + (BSCRC32(a_formID) & (capacity - 1)) * kStride;
+			if (!ReadPtr(entry, 0x10)) {
+				return nullptr;  // empty slot
+			}
+			for (int guard = 0; entry && entry != sentinel && guard < 64; ++guard) {
+				if (ReadOr<std::uint32_t>(entry, 0, 0) == a_formID) {
+					const void* form = ReadPtr(entry, 8);
+					return form && FormID(form) == a_formID ? form : nullptr;
+				}
+				entry = ReadPtr(entry, 0x10);
+			}
+			return nullptr;
+		}
+
 		bool ClearPrevis(const void* a_cell, const char* a_why)
 		{
+			if (FormType(a_cell) != kFormTypeCELL) {
+				return false;  // never write into anything that is not a live cell
+			}
 			const void* old = ReadPtr(a_cell, TESObjectCELL::visibilityData);
 			if (!old) {
 				return false;
@@ -687,7 +736,7 @@ namespace probe
 			}
 			{
 				std::scoped_lock lock{ g_lock };
-				g_markedCells[FormID(a_cell)] = a_cell;
+				g_markedCells.insert(FormID(a_cell));
 			}
 			if (!ClearPrevis(a_cell, a_why)) {
 				logger::Info("FIX: cell {:08X} marked ({}); it has no previs loaded right now", FormID(a_cell), a_why);
@@ -903,70 +952,27 @@ namespace probe
 		}
 	}
 
-	// After a save loads, find the cell forms for the co-saved IDs by scanning the
-	// game's global form table once. Works on every version (no loaded-cell list needed).
-	void ResolveMarkedCells()
-	{
-		g_needResolve = false;
-		static const std::uintptr_t allFormsGlobal = addrlib::Get().Address(kAllForms.og, kAllForms.ng);
-		const void* map = allFormsGlobal ? ReadPtr(reinterpret_cast<const void*>(allFormsGlobal), 0) : nullptr;
-		const auto  table = ReadHashTableAt(map);
-		if (!table.Valid() || table.stride != 0x18) {
-			logger::Info("note: form table not readable (stride {:#x}); fixed cells will be re-applied when you enter them", table.stride);
-			return;
-		}
-
-		std::scoped_lock lock{ g_lock };
-		std::size_t      pending = 0, found = 0;
-		for (const auto& entry : g_markedCells) {
-			pending += entry.second == nullptr;
-		}
-		for (std::uint32_t s = 0; s < table.capacity && found < pending; ++s) {
-			if (!table.Occupied(s)) {
-				continue;
-			}
-			const auto id = ReadOr<std::uint32_t>(table.entries, s * table.stride, 0);
-			const auto it = g_markedCells.find(id);
-			if (it == g_markedCells.end() || it->second) {
-				continue;
-			}
-			const void* form = ReadPtr(table.entries, s * table.stride + 8);
-			if (form && FormType(form) == kFormTypeCELL && FormID(form) == id) {
-				it->second = form;
-				++found;
-			}
-		}
-		logger::Info("co-save: found {}/{} fixed cells in the form table", found, pending);
-	}
-
 	void OnFrame()
 	{
 		static std::uint32_t frame = 0;
 		++frame;
 
-		if (g_needResolve) {
-			ResolveMarkedCells();
-		}
-
-		std::unordered_map<std::uint32_t, const void*> marked;
+		std::unordered_set<std::uint32_t> marked;
 		{
 			std::scoped_lock lock{ g_lock };
 			marked = g_markedCells;
 		}
 
 		// Keep previs off in marked cells: the game reloads it when a cell reloads.
-		for (const auto& [id, cell] : marked) {
-			if (cell) {
+		// Look each cell up fresh every time; cells can be destroyed and recreated.
+		for (const auto id : marked) {
+			if (const void* cell = LookupForm(id)) {
 				ClearPrevis(cell, "re-applied after cell load");
 			}
 		}
 
 		VisitLoadedCells([&](const void* a_cell) {
-			if (const auto it = marked.find(FormID(a_cell)); it != marked.end()) {
-				if (!it->second) {  // not resolved from the form table; remember it now
-					std::scoped_lock lock{ g_lock };
-					g_markedCells[it->first] = a_cell;
-				}
+			if (marked.contains(FormID(a_cell))) {
 				ClearPrevis(a_cell, "re-applied after cell load");
 				return;
 			}
@@ -997,22 +1003,14 @@ namespace probe
 
 	std::vector<std::uint32_t> GetMarkedCellIDs()
 	{
-		std::scoped_lock         lock{ g_lock };
-		std::vector<std::uint32_t> ids;
-		ids.reserve(g_markedCells.size());
-		for (const auto& entry : g_markedCells) {
-			ids.push_back(entry.first);
-		}
-		return ids;
+		std::scoped_lock lock{ g_lock };
+		return { g_markedCells.begin(), g_markedCells.end() };
 	}
 
 	void AddMarkedCellIDs(const std::vector<std::uint32_t>& a_ids)
 	{
 		std::scoped_lock lock{ g_lock };
-		for (const auto id : a_ids) {
-			g_markedCells.try_emplace(id, nullptr);
-		}
-		g_needResolve = !a_ids.empty();
+		g_markedCells.insert(a_ids.begin(), a_ids.end());
 	}
 
 	void Revert()
