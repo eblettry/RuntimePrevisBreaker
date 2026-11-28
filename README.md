@@ -1,4 +1,4 @@
-# Previs Probe (research build 0.1)
+# Previs Probe (research build 0.2)
 
 An F4SE plugin that **watches** what happens to precombines and previs when you
 scrap settlement objects, and writes it all to a log. It changes nothing in the

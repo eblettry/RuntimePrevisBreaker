@@ -20,7 +20,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "PrevisProbe";
-	constexpr std::uint32_t kPluginVersion = 1;  // 0.1
+	constexpr std::uint32_t kPluginVersion = 2;  // 0.2
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -107,8 +107,10 @@ F4SE_EXPORT F4SEPluginVersionData F4SEPlugin_Version = {
 	kPluginVersion,  // pluginVersion
 	"PrevisProbe",
 	"PrevisProbe contributors",
-	1u << 1,         // addressIndependence: uses Address Library (1.10.980+ format)
-	1u << 1,         // structureIndependence: uses 1.10.980+ structure layouts
+	// F4SE 0.7.x for 1.10.984 checks bit 1; F4SE for 1.11.137+ checks bit 2.
+	// Setting both lets the same DLL load on Next-Gen and Anniversary.
+	(1u << 1) | (1u << 2),  // addressIndependence: Address Library 1.10.980+ and 1.11.137+
+	(1u << 1) | (1u << 2),  // structureIndependence: 1.10.980+ and 1.11.137+ layouts
 	{ 0 },           // compatibleVersions: none listed -> any version (address library)
 	0,               // seVersionRequired
 	0,
@@ -133,7 +135,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("PrevisProbe 0.1 (research build: read-only, logs only)");
+	logger::Info("PrevisProbe 0.2 (research build: read-only, logs only)");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {
