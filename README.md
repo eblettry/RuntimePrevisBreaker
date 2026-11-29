@@ -57,6 +57,14 @@ One DLL for all non-VR versions:
 | Next-Gen 1.10.984 | Should work, untested |
 | Old-Gen 1.10.163 | Should work, untested. Auto-detection only checks the cell you are standing in, and fixes are re-applied from a 200 ms task instead of every frame |
 
+If you play on Old-Gen or Next-Gen, reports are very welcome: open an issue
+with your `RuntimePrevisBreaker.log`, whether or not everything worked.
+
+## Download
+
+Get the latest `RuntimePrevisBreaker-<version>.zip` from the
+[Releases page](https://github.com/eblettry/RuntimePrevisBreaker/releases).
+
 ## Install
 
 Install with your mod manager, or copy `F4SE/Plugins/RuntimePrevisBreaker.dll`
@@ -110,12 +118,17 @@ form table.
 ## Building
 
 GitHub Actions builds the DLL on every push (Actions tab, artifact
-`RuntimePrevisBreaker`). Locally, with Visual Studio 2022:
+`RuntimePrevisBreaker`). Pushing a tag like `v1.0.1` also publishes a GitHub
+release with the zips and that version's CHANGELOG section. Locally, with Visual Studio 2022:
 
 ```bat
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). `third_party/` has its own terms.
 
 ## Credits
 

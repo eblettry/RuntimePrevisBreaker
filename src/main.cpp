@@ -25,7 +25,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "RuntimePrevisBreaker";
-	constexpr std::uint32_t kPluginVersion = 10;  // 0.9.0
+	constexpr std::uint32_t kPluginVersion = 0x01000000;  // 1.0.0, packed like MAKE_EXE_VERSION(1, 0, 0)
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -287,7 +287,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("Runtime Previs Breaker 0.9.0");
+	logger::Info("Runtime Previs Breaker 1.0.0");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

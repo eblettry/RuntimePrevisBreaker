@@ -2,8 +2,13 @@ name: Build
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write  # needed to create releases on tag pushes
 
 jobs:
   build:
@@ -39,3 +44,26 @@ jobs:
         with:
           name: RuntimePrevisBreaker-DebugSymbols
           path: symbols/
+
+      # On a version tag (e.g. v1.0.0): publish a GitHub release with both zips
+      # and the matching CHANGELOG section as release notes.
+      - name: Create release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          Compress-Archive -Path package/* -DestinationPath "RuntimePrevisBreaker-$version.zip"
+          Compress-Archive -Path symbols/* -DestinationPath "RuntimePrevisBreaker-$version-DebugSymbols.zip"
+
+          $changelog = Get-Content CHANGELOG.md -Raw
+          $pattern = "(?ms)^## \[$([regex]::Escape($version))\][^\n]*\n(.*?)(?=^## \[|\z)"
+          $match = [regex]::Match($changelog, $pattern)
+          $notes = if ($match.Success) { $match.Groups[1].Value.Trim() } else { "See CHANGELOG.md." }
+          $notes += "`n`n**Install:** RuntimePrevisBreaker-$version.zip with your mod manager. Requires F4SE and Address Library for F4SE Plugins. The DebugSymbols zip is only for troubleshooting crashes."
+          Set-Content -Path release_notes.md -Value $notes
+
+          gh release create $tag "RuntimePrevisBreaker-$version.zip" "RuntimePrevisBreaker-$version-DebugSymbols.zip" `
+            --title "Runtime Previs Breaker $version" --notes-file release_notes.md

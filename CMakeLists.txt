@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(RuntimePrevisBreaker VERSION 0.9.0 LANGUAGES CXX)
+project(RuntimePrevisBreaker VERSION 1.0.0 LANGUAGES CXX RC)
 
 if(NOT WIN32)
 	message(FATAL_ERROR "F4SE plugins are Windows DLLs. Build with MSVC or clang-cl targeting Windows x64.")
@@ -20,7 +20,11 @@ add_library(RuntimePrevisBreaker SHARED
 	src/Probe.cpp
 	src/Settings.cpp
 	src/UI.cpp
+	${CMAKE_CURRENT_BINARY_DIR}/version.rc
 )
+
+# Windows file version info (shown in the DLL's Properties > Details).
+configure_file(cmake/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/version.rc @ONLY)
 
 target_compile_definitions(RuntimePrevisBreaker PRIVATE UNICODE _UNICODE)
 
