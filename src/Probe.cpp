@@ -227,7 +227,14 @@ namespace probe
 			std::string   chain;
 		};
 
-		Config                                         g_config;
+		std::mutex                                     g_configLock;
+		Config                                         g_config;  // guarded by g_configLock (the menu edits it from the UI thread)
+
+		Config Cfg()
+		{
+			std::scoped_lock lock{ g_configLock };
+			return g_config;
+		}
 		std::mutex                                     g_lock;
 		std::unordered_set<std::uint32_t>              g_markedCells;   // cell formIDs with previs switched off
 		std::unordered_set<const void*>                g_checkedCells;  // auto-detect: already evaluated this session
@@ -727,7 +734,7 @@ namespace probe
 			const void* null = nullptr;
 			const bool  ok = SafeWriteRaw(slot, &null, sizeof(null));
 			const bool  routine = std::strcmp(a_why, "re-applied after cell load") == 0;
-			if (!ok || !routine || g_config.verbose) {
+			if (!ok || !routine || Cfg().verbose) {
 				logger::Info("FIX: previs OFF for cell {:08X} ({}){}", FormID(a_cell), a_why, ok ? "" : " - WRITE FAILED");
 			}
 			return ok;
@@ -750,7 +757,7 @@ namespace probe
 		void HandleScrap(const void* a_ref)
 		{
 			const void* cell = ReadPtr(a_ref, TESObjectREFR::parentCell);
-			if (!cell || g_config.scrapMode <= 0) {
+			if (!cell || Cfg().scrapMode <= 0) {
 				return;
 			}
 			const void* cellExtra = ReadPtr(cell, TESObjectCELL::extraList);
@@ -760,9 +767,9 @@ namespace probe
 
 			if (precombined) {
 				MarkCell(cell, "scrapped a precombined object");
-			} else if (g_config.scrapMode >= 2 && staticLike) {
+			} else if (Cfg().scrapMode >= 2 && staticLike) {
 				MarkCell(cell, "scrapped a building/static object");
-			} else if (g_config.verbose) {
+			} else if (Cfg().verbose) {
 				logger::Info("FIX: scrapped object is not precombined or static; previs left alone");
 			}
 		}
@@ -879,7 +886,7 @@ namespace probe
 					continue;
 				}
 				const int dist = std::max(std::abs(other.x - a_cell.x), std::abs(other.y - a_cell.y));
-				if (dist <= g_config.settlementRadius && CellHasWorkshop(other.cell)) {
+				if (dist <= Cfg().settlementRadius && CellHasWorkshop(other.cell)) {
 					return true;
 				}
 			}
@@ -946,7 +953,7 @@ namespace probe
 		public:
 			BSEventNotifyControl ProcessEvent(const ItemDestroyedEvent& a_event, void*) override
 			{
-				if (g_config.verbose) {
+				if (Cfg().verbose) {
 					logger::Info("==================================================================");
 					DumpRef(a_event.objectDestroyed, "SCRAPPED");
 					logger::Info("  workshop: {}", FormLabel(a_event.workshop));
@@ -989,7 +996,7 @@ namespace probe
 					if (cell) {
 						g_workshopCache[FormID(cell)] = true;  // settlement anchor, even without workshop extra data
 					}
-					if (g_config.verbose) {
+					if (Cfg().verbose) {
 						DumpCell(cell, "workshop's cell", true);
 						SnapshotCell(cell);
 					}
@@ -1051,7 +1058,7 @@ namespace probe
 
 			// Auto-detect cells broken before this plugin was installed. Check each
 			// cell once per session, after its refs have finished loading.
-			if (!g_config.autoDetect || frame % 30 != 0) {
+			if (!Cfg().autoDetect || frame % 30 != 0) {
 				continue;
 			}
 			const void* loaded = ReadPtr(cell, TESObjectCELL::loadedData);
@@ -1066,7 +1073,7 @@ namespace probe
 				}
 			}
 			// Settlements only: skip (but re-check later, a workbench may load in range).
-			if (g_config.settlementsOnly && !IsSettlementCell(entry, loadedCells)) {
+			if (Cfg().settlementsOnly && !IsSettlementCell(entry, loadedCells)) {
 				continue;
 			}
 			{
@@ -1076,10 +1083,38 @@ namespace probe
 			std::uint32_t brokenRef = 0;
 			if (IsBrokenCell(cell, brokenRef)) {
 				const auto why = std::format("auto-detected{}: precombined ref {:08X} is disabled/deleted",
-					g_config.settlementsOnly ? " in settlement" : "", brokenRef);
+					Cfg().settlementsOnly ? " in settlement" : "", brokenRef);
 				MarkCell(cell, why.c_str());
 			}
 		}
+	}
+
+	Config GetConfig()
+	{
+		return Cfg();
+	}
+
+	void SetConfig(const Config& a_config)
+	{
+		{
+			std::scoped_lock lock{ g_configLock };
+			g_config = a_config;
+		}
+		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} verbose={}",
+			a_config.scrapMode, a_config.autoDetect, a_config.settlementsOnly, a_config.settlementRadius, a_config.verbose);
+		// Re-evaluate loaded cells under the new settings.
+		std::scoped_lock lock{ g_lock };
+		g_checkedCells.clear();
+	}
+
+	std::size_t ForgetAllCells()
+	{
+		std::scoped_lock lock{ g_lock };
+		const auto       count = g_markedCells.size();
+		g_markedCells.clear();
+		g_checkedCells.clear();
+		logger::Info("forgot {} fixed cell(s); their previs comes back the next time each cell loads", count);
+		return count;
 	}
 
 	std::vector<std::uint32_t> GetMarkedCellIDs()
@@ -1104,9 +1139,7 @@ namespace probe
 
 	bool Install(const Config& a_config)
 	{
-		g_config = a_config;
-		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} verbose={}",
-			g_config.scrapMode, g_config.autoDetect, g_config.settlementsOnly, g_config.settlementRadius, g_config.verbose);
+		SetConfig(a_config);
 		if (!addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng)) {
 			logger::Info("note: loaded-cell list not available on this game version; auto-detection only checks the cell you are in");
 		}

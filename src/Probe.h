@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -27,6 +28,14 @@ namespace probe
 	// Main thread, once per frame (F4SE permanent task). Keeps previs off for
 	// marked cells after they reload, and runs auto-detection.
 	void OnFrame();
+
+	// Live settings (the in-game menu changes them while playing). Thread-safe.
+	Config GetConfig();
+	void   SetConfig(const Config& a_config);
+
+	// Forget every fixed cell. Their previs comes back the next time each cell
+	// loads. Returns how many cells were forgotten.
+	std::size_t ForgetAllCells();
 
 	// Co-save support: cell form IDs that have previs switched off.
 	std::vector<std::uint32_t> GetMarkedCellIDs();

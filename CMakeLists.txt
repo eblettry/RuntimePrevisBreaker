@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(RuntimePrevisBreaker VERSION 0.8.0 LANGUAGES CXX)
+project(RuntimePrevisBreaker VERSION 0.9.0 LANGUAGES CXX)
 
 if(NOT WIN32)
 	message(FATAL_ERROR "F4SE plugins are Windows DLLs. Build with MSVC or clang-cl targeting Windows x64.")
@@ -18,9 +18,16 @@ add_library(RuntimePrevisBreaker SHARED
 	src/Game.cpp
 	src/Log.cpp
 	src/Probe.cpp
+	src/Settings.cpp
+	src/UI.cpp
 )
 
 target_compile_definitions(RuntimePrevisBreaker PRIVATE UNICODE _UNICODE)
+
+# F4SE Menu Framework consumer header (optional in-game menu, resolved at runtime).
+target_include_directories(RuntimePrevisBreaker PRIVATE third_party/F4SEMenuFramework)
+set_source_files_properties(src/UI.cpp PROPERTIES COMPILE_DEFINITIONS
+	"NOMINMAX;WIN32_LEAN_AND_MEAN;_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS")
 
 if(MSVC)
 	target_compile_options(RuntimePrevisBreaker PRIVATE /W4 /permissive- /utf-8 /EHsc /Zi)

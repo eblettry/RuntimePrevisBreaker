@@ -1,0 +1,138 @@
+// In-game settings page for F4SE Menu Framework (optional).
+//
+// F4SEMenuFramework.h resolves everything from F4SEMenuFramework.dll at runtime,
+// so if the framework is not installed this does nothing and the plugin keeps
+// working from the INI alone.
+
+#include "UI.h"
+
+#include "Log.h"
+#include "Probe.h"
+#include "Settings.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "F4SEMenuFramework.h"  // NOMINMAX and the <codecvt> deprecation silencer are set in CMakeLists.txt
+
+namespace ui
+{
+	namespace
+	{
+		void Apply(const probe::Config& a_config)
+		{
+			probe::SetConfig(a_config);
+			settings::Save(a_config);
+		}
+
+		void __stdcall RenderSettings()
+		{
+			auto       config = probe::GetConfig();
+			bool       changed = false;
+			const auto fixedCount = probe::GetMarkedCellIDs().size();
+
+			ImGuiMCP::Text("Previs is switched off in %zu cell(s) in this save.", fixedCount);
+			ImGuiMCP::TextDisabled("Changes are saved to RuntimePrevisBreaker.ini right away.");
+			ImGuiMCP::Spacing();
+
+			ImGuiMCP::SeparatorText("When you scrap something");
+			static const char* const kScrapModes[] = {
+				"Never",
+				"Only precombined objects",
+				"Any building or static object (recommended)",
+			};
+			int scrapMode = std::clamp(config.scrapMode, 0, 2);
+			if (ImGuiMCP::Combo("Switch previs off", &scrapMode, kScrapModes, 3)) {
+				config.scrapMode = scrapMode;
+				changed = true;
+			}
+			ImGuiMCP::SetItemTooltip("Which scrapped objects switch previs off for their cell.");
+
+			ImGuiMCP::SeparatorText("Cells that were already broken");
+			if (ImGuiMCP::Checkbox("Detect broken cells automatically", &config.autoDetect)) {
+				changed = true;
+			}
+			ImGuiMCP::SetItemTooltip("Switch previs off in loaded cells where a precombined object was\n"
+									 "removed earlier (scrapped before this mod, or deleted by a mod).");
+
+			if (ImGuiMCP::Checkbox("Only in settlements", &config.settlementsOnly)) {
+				changed = true;
+			}
+			ImGuiMCP::SetItemTooltip("Only auto-detect in cells with a workbench or near one.\n"
+									 "Scrapping always fixes its own cell either way.");
+
+			int radius = std::clamp(config.settlementRadius, 0, 5);
+			if (ImGuiMCP::SliderInt("Settlement radius (cells)", &radius, 0, 5)) {
+				config.settlementRadius = radius;
+				changed = true;
+			}
+			ImGuiMCP::SetItemTooltip("How many cells around a workbench count as the settlement.");
+
+			ImGuiMCP::SeparatorText("Log");
+			if (ImGuiMCP::Checkbox("Detailed log", &config.verbose)) {
+				changed = true;
+			}
+
+			if (changed) {
+				Apply(config);
+			}
+
+			ImGuiMCP::SeparatorText("Reset");
+			static bool armed = false;
+			if (!armed) {
+				if (ImGuiMCP::Button("Forget all fixed cells...")) {
+					armed = true;
+				}
+				ImGuiMCP::SetItemTooltip("Previs comes back in those cells the next time each one loads.\n"
+										 "Useful after turning on \"Only in settlements\".");
+			} else {
+				char label[64];
+				std::snprintf(label, sizeof(label), "Yes, forget %zu cell(s)", fixedCount);
+				if (ImGuiMCP::Button(label)) {
+					probe::ForgetAllCells();
+					armed = false;
+				}
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::Button("Cancel")) {
+					armed = false;
+				}
+			}
+			ImGuiMCP::TextWrapped("Cells that are still broken are detected again as you visit them, "
+								  "following the settings above. Save your game to keep the change.");
+		}
+
+		void __stdcall RenderCells()
+		{
+			auto ids = probe::GetMarkedCellIDs();
+			std::sort(ids.begin(), ids.end());
+			ImGuiMCP::Text("%zu cell(s) with previs switched off:", ids.size());
+			ImGuiMCP::TextDisabled("Form IDs, for looking them up in xEdit. Details are in RuntimePrevisBreaker.log.");
+			ImGuiMCP::Separator();
+			if (ImGuiMCP::BeginChild("cells")) {
+				for (const auto id : ids) {
+					ImGuiMCP::Text("%08X", id);
+				}
+			}
+			ImGuiMCP::EndChild();
+		}
+	}
+
+	void Register()
+	{
+		static bool registered = false;
+		if (registered) {
+			return;
+		}
+		if (!F4SEMenuFramework::IsInstalled()) {
+			logger::Info("F4SE Menu Framework not found; settings are INI-only");
+			return;
+		}
+		registered = true;
+		F4SEMenuFramework::SetSection("Runtime Previs Breaker");
+		F4SEMenuFramework::AddSectionItem("Settings", RenderSettings);
+		F4SEMenuFramework::AddSectionItem("Fixed cells", RenderCells);
+		logger::Info("F4SE Menu Framework found; added settings page");
+	}
+}

@@ -7,6 +7,8 @@
 #include "AddressLibrary.h"
 #include "Log.h"
 #include "Probe.h"
+#include "Settings.h"
+#include "UI.h"
 
 #include <chrono>
 #include <cstddef>
@@ -23,7 +25,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "RuntimePrevisBreaker";
-	constexpr std::uint32_t kPluginVersion = 9;  // 0.8.0
+	constexpr std::uint32_t kPluginVersion = 10;  // 0.9.0
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -63,6 +65,8 @@ namespace
 	constexpr std::uint32_t kInterface_Messaging = 1;
 	constexpr std::uint32_t kInterface_Serialization = 4;
 	constexpr std::uint32_t kInterface_Task = 5;
+	constexpr std::uint32_t kMessage_PostLoad = 0;
+	constexpr std::uint32_t kMessage_PostPostLoad = 1;
 	constexpr std::uint32_t kMessage_GameDataReady = 10;
 
 	// ---- F4SE task interface: run code on the main thread every frame ----------
@@ -198,7 +202,15 @@ namespace
 
 	void OnF4SEMessage(F4SEMessage* a_msg)
 	{
-		if (!a_msg || a_msg->type != kMessage_GameDataReady) {
+		if (!a_msg) {
+			return;
+		}
+		// After every plugin's F4SEPlugin_Load: F4SE Menu Framework is loaded by now, if installed.
+		if (a_msg->type == kMessage_PostLoad || a_msg->type == kMessage_PostPostLoad) {
+			ui::Register();
+			return;
+		}
+		if (a_msg->type != kMessage_GameDataReady) {
 			return;
 		}
 		// GameDataReady is sent with data = true when loading finishes (and false when data unloads).
@@ -210,15 +222,8 @@ namespace
 			return;
 		}
 		installed = true;
-		// Data/F4SE/Plugins/RuntimePrevisBreaker.ini
-		constexpr auto ini = L".\\Data\\F4SE\\Plugins\\RuntimePrevisBreaker.ini";
-		probe::Config config;
-		config.scrapMode = static_cast<int>(GetPrivateProfileIntW(L"Fix", L"iScrapMode", 2, ini));
-		config.autoDetect = GetPrivateProfileIntW(L"Fix", L"bAutoDetectBrokenCells", 1, ini) != 0;
-		config.settlementsOnly = GetPrivateProfileIntW(L"Fix", L"bSettlementsOnly", 0, ini) != 0;
-		config.settlementRadius = static_cast<int>(GetPrivateProfileIntW(L"Fix", L"iSettlementRadius", 2, ini));
-		config.verbose = GetPrivateProfileIntW(L"Log", L"bVerbose", 0, ini) != 0;
-		g_resetFixedCells = GetPrivateProfileIntW(L"Fix", L"bResetFixedCells", 0, ini) != 0;
+		const auto config = settings::Load();  // Data/F4SE/Plugins/RuntimePrevisBreaker.ini
+		g_resetFixedCells = settings::LoadResetFixedCells();
 		logger::Info("game data ready, installing event sinks");
 		const bool ok = probe::Install(config);
 		g_installed = true;
@@ -282,7 +287,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("Runtime Previs Breaker 0.8.0");
+	logger::Info("Runtime Previs Breaker 0.9.0");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

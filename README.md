@@ -45,6 +45,7 @@ If you want to limit it, turn on `bSettlementsOnly`.
 
 - [F4SE](https://f4se.silverlock.org/) for your game version
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) for your game version
+- Optional: [F4SE Menu Framework](https://www.nexusmods.com/fallout4/mods/105090) for an in-game settings page
 
 ## Supported game versions
 
@@ -62,6 +63,13 @@ Install with your mod manager, or copy `F4SE/Plugins/RuntimePrevisBreaker.dll`
 and `RuntimePrevisBreaker.ini` into `Data/F4SE/Plugins/`.
 
 ## Settings
+
+With [F4SE Menu Framework](https://www.nexusmods.com/fallout4/mods/105090)
+installed, open its menu and go to **Runtime Previs Breaker**. The **Settings**
+page has every option below plus a **Forget all fixed cells** button, and
+**Fixed cells** lists the cells that currently have previs off. Changes apply
+immediately and are written to the INI. Without the framework, edit the INI.
+
 
 `Data/F4SE/Plugins/RuntimePrevisBreaker.ini`:
 
@@ -111,6 +119,8 @@ cmake --build build --config Release
 
 ## Credits
 
+The optional in-game menu uses the consumer header of
+[F4SE Menu Framework](https://github.com/DCCStudios/F4SEMenuFramework).
 Structure layouts and Address Library IDs come from
 [CommonLibF4 (alandtse)](https://github.com/alandtse/CommonLibF4) and
 [CommonLibF4 (libxse)](https://github.com/libxse/commonlibf4).
