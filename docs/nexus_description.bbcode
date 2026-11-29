@@ -1,0 +1,132 @@
+[center][size=6][b]Runtime Previs Breaker[/b][/size]
+[size=3]Turns previs off in the cells where scrapping broke it, while you play.[/size][/center]
+
+[line]
+
+[size=5][b]What problem this addresses[/b][/size]
+
+Fallout 4 uses two kinds of precomputed data to render the world quickly:
+
+[list]
+[*][b]Precombines[/b]: many static objects merged into a single mesh.
+[*][b]Previs[/b]: per-cell visibility data that tells the game what can be seen from where, so hidden objects aren't drawn.
+[/list]
+
+Both are generated with Bethesda's tools and never updated during play. When you scrap an object that was part of a precombine (with Scrap Everything, for example), or a building that previs relied on, that data goes out of date. The game keeps culling with the old visibility information, and you get [b]flickering objects, buildings that disappear depending on where you stand, and see-through holes[/b].
+
+[size=5][b]What this mod does[/b][/size]
+
+It switches previs [b]off[/b] for the [b]specific cells[/b] where it has become wrong, and leaves every other cell alone:
+
+[list]
+[*][b]When you scrap[/b] a building or static object in workshop mode, previs is switched off for that object's cell.
+[*][b]Cells that were already broken[/b] before you installed the mod are detected as they load. A cell counts as broken when its own precombine data lists an object that is now disabled or deleted. This can optionally be limited to settlements.
+[*][b]It persists.[/b] The game reloads previs whenever a cell loads, so the mod switches it off again each time. The list of affected cells is stored in the F4SE co-save, so it survives saving, quitting and fast travel.
+[/list]
+
+That's all it does. It doesn't rebuild precombines, generate new previs, or change any plugin files. It's the runtime, per-cell equivalent of the "previs breaker" approach some patches use, applied automatically and only where the data is out of date.
+
+[size=5][b]The cost: performance in affected cells[/b][/size]
+
+Please read this part. [b]Turning previs off is a trade-off, not a free fix.[/b]
+
+[list]
+[*]In an affected cell, the game no longer skips objects it knows you can't see, so it draws more. Frame rate there can be lower.
+[*]How much depends on the cell. Open settlements usually lose little. Dense areas (downtown Boston, big ruins) rely on previs much more, and turning it off there can cost noticeably more.
+[*]The mod only turns previs off where it's already broken. In those cells, you're trading "faster but visually wrong" for "slower but correct".
+[*]Heavily modded or heavily scrapped saves can end up with quite a few affected cells. The log and the in-game menu show exactly which ones, so you can see the extent for yourself. If you want to cap it, turn on [b]settlements only[/b].
+[/list]
+
+[size=5][b]This is not a replacement for PRP or proper previs patches[/b][/size]
+
+[url=https://www.nexusmods.com/fallout4/mods/46403]Previsibines Repair Pack (PRP)[/url] and mod-specific previs patches [b]regenerate[/b] precombines and previs so that they're correct [i]and[/i] fast. That's the real solution, and it keeps full performance. This mod can't do that: precombines and previs can only be generated with the Creation Kit, offline.
+
+What this mod is for:
+[list]
+[*]Damage you cause [b]during play[/b] (workshop scrapping), which no pre-built patch can know about.
+[*]Load orders where no previs patch exists for some combination of mods.
+[*]A safety net in settlements while you build.
+[/list]
+
+Use PRP and proper patches wherever they exist. This mod works alongside them. Cells whose previs data is correct are never detected as broken, so they keep their previs.
+
+[size=5][b]Requirements[/b][/size]
+
+[list]
+[*][url=https://f4se.silverlock.org/]F4SE[/url] for your game version
+[*][url=https://www.nexusmods.com/fallout4/mods/47327]Address Library for F4SE Plugins[/url] for your game version
+[*]Optional: [url=https://www.nexusmods.com/fallout4/mods/105090]F4SE Menu Framework[/url] for an in-game settings page
+[/list]
+
+[size=5][b]Game versions[/b][/size]
+
+One DLL for all non-VR versions.
+
+[list]
+[*][b]Anniversary 1.11.x[/b]: tested on 1.11.221.
+[*][b]Next-Gen 1.10.984[/b]: should work, [b]untested[/b].
+[*][b]Old-Gen 1.10.163[/b]: should work, [b]untested[/b]. Auto-detection only checks the cell you're standing in, and fixes are re-applied 5 times per second instead of every frame.
+[/list]
+
+If you play Old-Gen or Next-Gen, a report (with your log) is very welcome, whether it worked or not.
+
+[size=5][b]Settings[/b][/size]
+
+With F4SE Menu Framework, open its menu and find [b]Runtime Previs Breaker[/b]. The [b]Settings[/b] page has every option plus a "Forget all fixed cells" button, and [b]Fixed cells[/b] lists the affected cells. Without the framework, edit [b]Data\F4SE\Plugins\RuntimePrevisBreaker.ini[/b]:
+
+[list]
+[*][b]iScrapMode[/b] (default 2): 0 = off, 1 = only objects that were part of a precombine, 2 = any building/static object (also covers player-built or mod-placed buildings)
+[*][b]bAutoDetectBrokenCells[/b] (default 1): fix cells that were already broken as they load
+[*][b]bSettlementsOnly[/b] (default 0): only auto-detect in cells with a workbench or near one. Scrapping always fixes its own cell.
+[*][b]iSettlementRadius[/b] (default 2): how many cells around a workbench count as the settlement
+[*][b]bResetFixedCells[/b] (default 0): one time, forget the cells stored in your save. Set it back to 0 afterwards.
+[*][b]bVerbose[/b] (default 0): detailed log
+[/list]
+
+[size=5][b]Installing, updating and uninstalling[/b][/size]
+
+[list]
+[*][b]Install[/b] with your mod manager at any point in a playthrough. Cells that were already broken get picked up as you visit them.
+[*][b]Uninstall[/b] at any time. Previs is back to normal as soon as the plugin is gone, and its co-save data is simply ignored.
+[*]No ESP/ESL, no scripts, no load order slot.
+[/list]
+
+[size=5][b]Compatibility[/b][/size]
+
+[list]
+[*][b]Scrap Everything[/b] and other scrapping mods: this is the main use case.
+[*][b]PRP and previs patches[/b]: compatible. Correctly patched cells keep their previs.
+[*][b]Mods that already disable previs in some cells[/b]: no conflict. There's nothing left to switch off there.
+[*]Other F4SE plugins: the mod only reads game data and changes one pointer per affected cell. It doesn't hook game functions.
+[/list]
+
+[size=5][b]Known limitations[/b][/size]
+
+[list]
+[*]It only deals with [b]previs[/b]. It doesn't rebuild or remove precombined meshes.
+[*]Not every flicker is broken previs. Missing LOD, mods without precombines, or other rendering issues can look similar, and this mod won't fix those.
+[*]Auto-detection is deliberately generous: any precombined object that's disabled or deleted counts. So a few cells may lose previs that didn't strictly need to. That costs some performance, never visuals.
+[*]Detection happens as cells load, so on a fresh install, problem areas get fixed as you visit them, not all at once.
+[/list]
+
+[size=5][b]Troubleshooting[/b][/size]
+
+The log is at [b]Documents\My Games\Fallout4\F4SE\RuntimePrevisBreaker.log[/b]. Every cell that gets previs switched off has a [b]FIX:[/b] line saying why.
+
+If you think this mod caused a crash, please send both your crash logger's log (Buffout 4 / Addictol) [b]and[/b] RuntimePrevisBreaker.log. The optional [b]DebugSymbols[/b] file lets crash loggers name this plugin's functions; it isn't needed to play.
+
+[size=5][b]How it works (for the curious)[/b][/size]
+
+Each cell keeps a table of which objects belong to its precombines, and a pointer to its loaded previs data. The plugin listens for the game's workshop scrap events, checks that table, and clears the previs pointer of affected cells. The old previs data isn't freed, because the renderer may still be using it. Cells are looked up live in the game's form table every time, and all memory reads are guarded, so a mismatch is skipped instead of crashing.
+
+[size=5][b]Source code and credits[/b][/size]
+
+Open source under the MIT license: [url=https://github.com/eblettry/RuntimePrevisBreaker]github.com/eblettry/RuntimePrevisBreaker[/url]
+
+[list]
+[*]Structure layouts and Address Library IDs: [url=https://github.com/alandtse/CommonLibF4]CommonLibF4 (alandtse)[/url] and [url=https://github.com/libxse/commonlibf4]CommonLibF4 (libxse)[/url]
+[*]F4SE interface definitions: [url=https://github.com/ianpatt/f4se]F4SE[/url] by ianpatt and team
+[*]In-game menu: [url=https://www.nexusmods.com/fallout4/mods/105090]F4SE Menu Framework[/url], ported from SkyrimThiago's SKSE Menu Framework
+[*]Address Library: meh321
+[*]PRP and the previs patching community, for documenting how precombines and previs break
+[/list]
