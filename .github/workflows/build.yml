@@ -65,5 +65,11 @@ jobs:
           $notes += "`n`n**Install:** RuntimePrevisBreaker-$version.zip with your mod manager. Requires F4SE and Address Library for F4SE Plugins. The DebugSymbols zip is only for troubleshooting crashes."
           Set-Content -Path release_notes.md -Value $notes
 
-          gh release create $tag "RuntimePrevisBreaker-$version.zip" "RuntimePrevisBreaker-$version-DebugSymbols.zip" `
-            --title "Runtime Previs Breaker $version" --notes-file release_notes.md
+          $assets = @("RuntimePrevisBreaker-$version.zip", "RuntimePrevisBreaker-$version-DebugSymbols.zip")
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Release already exists (e.g. created from the GitHub website): refresh its files.
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "Runtime Previs Breaker $version" --notes-file release_notes.md
+          }
