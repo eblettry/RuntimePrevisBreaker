@@ -22,12 +22,20 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path package/F4SE/Plugins | Out-Null
           Copy-Item build/Release/RuntimePrevisBreaker.dll package/F4SE/Plugins/
-          Copy-Item build/Release/RuntimePrevisBreaker.pdb package/F4SE/Plugins/
           Copy-Item RuntimePrevisBreaker.ini package/F4SE/Plugins/
-          Copy-Item README.md package/
+          New-Item -ItemType Directory -Force -Path symbols/F4SE/Plugins | Out-Null
+          Copy-Item build/Release/RuntimePrevisBreaker.pdb symbols/F4SE/Plugins/
 
-      - name: Upload
+      - name: Upload mod
         uses: actions/upload-artifact@v4
         with:
           name: RuntimePrevisBreaker
           path: package/
+
+      # Debug symbols, only for troubleshooting crashes: lets crash loggers show
+      # this plugin's function names. Not needed to play.
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuntimePrevisBreaker-DebugSymbols
+          path: symbols/

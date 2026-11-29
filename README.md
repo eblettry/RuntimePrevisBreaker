@@ -74,6 +74,16 @@ and `RuntimePrevisBreaker.ini` into `Data/F4SE/Plugins/`.
 | `bResetFixedCells` | 0 | One time: forget the cells stored in your save |
 | `bVerbose` | 0 | Detailed research log |
 
+## Troubleshooting crashes
+
+If you think this plugin caused a crash, send two files: the crash logger's log
+(Buffout 4 / Addictol) and `RuntimePrevisBreaker.log`. Its `FIX:` lines show
+which cells had previs switched off right before the crash.
+
+The optional **DebugSymbols** download (`RuntimePrevisBreaker.pdb`, placed next
+to the DLL) lets crash loggers name this plugin's functions in their reports.
+It is not needed to play.
+
 ## Log
 
 `Documents/My Games/Fallout4/F4SE/RuntimePrevisBreaker.log`. Every cell that
