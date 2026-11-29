@@ -6,6 +6,8 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]  # publishing a release on the website builds and attaches the zips
 
 permissions:
   contents: write  # needed to create releases on tag pushes
