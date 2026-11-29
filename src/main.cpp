@@ -232,8 +232,11 @@ namespace
 			}
 			if (lower.find(L"previsguardian") != std::wstring::npos) {
 				probe::SetGuardianDetected(true);
-				logger::Info("detected Precombine and Previs Guardian ({})",
-					std::string(lower.begin(), lower.end()));
+				std::string narrow;
+				for (const auto c : lower) {
+					narrow += c < 128 ? static_cast<char>(c) : '?';
+				}
+				logger::Info("detected Precombine and Previs Guardian ({})", narrow);
 				return;
 			}
 		}

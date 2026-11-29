@@ -89,8 +89,7 @@ namespace ui
 				if (ImGuiMCP::Checkbox("Pause automatic detection while Guardian is installed", &config.respectGuardian)) {
 					changed = true;
 				}
-				ImGuiMCP::SetItemTooltip("Untick to auto-detect anyway. This mod will then switch previs off in
-"
+				ImGuiMCP::SetItemTooltip("Untick to auto-detect anyway. This mod will then switch previs off in\n"
 										 "broken cells that Guardian is keeping on.");
 			}
 
