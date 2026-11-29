@@ -79,6 +79,7 @@ With F4SE Menu Framework, open its menu and find [b]Runtime Previs Breaker[/b]. 
 [*][b]bAutoDetectBrokenCells[/b] (default 1): fix cells that were already broken as they load
 [*][b]bSettlementsOnly[/b] (default 0): only auto-detect in cells with a workbench or near one. Scrapping always fixes its own cell.
 [*][b]iSettlementRadius[/b] (default 2): how many cells around a workbench count as the settlement
+[*][b]bRespectGuardian[/b] (default 1): pause auto-detection while Precombine and Previs Guardian is installed (see Compatibility)
 [*][b]bResetFixedCells[/b] (default 0): one time, forget the cells stored in your save. Set it back to 0 afterwards.
 [*][b]bVerbose[/b] (default 0): detailed log
 [/list]
@@ -97,6 +98,7 @@ With F4SE Menu Framework, open its menu and find [b]Runtime Previs Breaker[/b]. 
 [*][b]Scrap Everything[/b] and other scrapping mods: this is the main use case.
 [*][b]PRP and previs patches[/b]: compatible. Correctly patched cells keep their previs.
 [*][b]Mods that already disable previs in some cells[/b]: no conflict. There's nothing left to switch off there.
+[*][b][url=https://www.nexusmods.com/fallout4/mods/107272]Precombine and Previs Guardian[/url][/b]: the opposite approach. Guardian stops the game from switching precombines/previs off when plugins break them, keeping performance. This mod detects Guardian and [b]pauses automatic detection[/b] while it's installed, so the two don't undo each other. Cells you scrap in are still fixed. You can override this with [b]bRespectGuardian=0[/b] or in the in-game menu. Note that Guardian describes scrapping without regenerated previs as unsupported on its side, and nobody has tested the two together yet; reports are welcome.
 [*]Other F4SE plugins: the mod only reads game data and changes one pointer per affected cell. It doesn't hook game functions.
 [/list]
 

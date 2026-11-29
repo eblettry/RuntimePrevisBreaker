@@ -77,6 +77,23 @@ namespace ui
 			}
 			ImGuiMCP::SetItemTooltip("How many cells around a workbench count as the settlement.");
 
+			if (probe::IsGuardianDetected()) {
+				ImGuiMCP::SeparatorText("Precombine and Previs Guardian");
+				if (config.respectGuardian && config.autoDetect) {
+					ImGuiMCP::TextWrapped("Guardian is installed, so automatic detection is paused: Guardian keeps "
+										  "previs on in cells that plugins broke, and this mod respects that. "
+										  "Cells you scrap in are still fixed.");
+				} else {
+					ImGuiMCP::TextWrapped("Guardian is installed.");
+				}
+				if (ImGuiMCP::Checkbox("Pause automatic detection while Guardian is installed", &config.respectGuardian)) {
+					changed = true;
+				}
+				ImGuiMCP::SetItemTooltip("Untick to auto-detect anyway. This mod will then switch previs off in
+"
+										 "broken cells that Guardian is keeping on.");
+			}
+
 			ImGuiMCP::SeparatorText("Log");
 			if (ImGuiMCP::Checkbox("Detailed log", &config.verbose)) {
 				changed = true;

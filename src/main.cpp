@@ -10,7 +10,10 @@
 #include "Settings.h"
 #include "UI.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cwctype>
+#include <string>
 #include <cstddef>
 #include <cstdint>
 #include <thread>
@@ -19,13 +22,14 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
+#include <Psapi.h>
 
 #define F4SE_EXPORT extern "C" __declspec(dllexport)
 
 namespace
 {
 	constexpr const char*   kPluginName = "RuntimePrevisBreaker";
-	constexpr std::uint32_t kPluginVersion = 0x01000000;  // 1.0.0, packed like MAKE_EXE_VERSION(1, 0, 0)
+	constexpr std::uint32_t kPluginVersion = 0x01010000;  // 1.1.0, packed like MAKE_EXE_VERSION(1, 1, 0)
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -200,6 +204,41 @@ namespace
 		probe::Revert();
 	}
 
+	// Precombine and Previs Guardian (Nexus mod 107272) is an F4SE plugin; look for
+	// its DLL among the loaded modules once all plugins have loaded.
+	void DetectGuardian()
+	{
+		static bool done = false;
+		if (done) {
+			return;
+		}
+		done = true;
+
+		HMODULE    modules[1024]{};
+		DWORD      needed = 0;
+		const auto process = GetCurrentProcess();
+		if (!K32EnumProcessModules(process, modules, sizeof(modules), &needed)) {
+			return;
+		}
+		const auto count = std::min<DWORD>(needed / sizeof(HMODULE), 1024);
+		for (DWORD i = 0; i < count; ++i) {
+			wchar_t name[MAX_PATH]{};
+			if (!K32GetModuleBaseNameW(process, modules[i], name, MAX_PATH)) {
+				continue;
+			}
+			std::wstring lower(name);
+			for (auto& c : lower) {
+				c = static_cast<wchar_t>(towlower(c));
+			}
+			if (lower.find(L"previsguardian") != std::wstring::npos) {
+				probe::SetGuardianDetected(true);
+				logger::Info("detected Precombine and Previs Guardian ({})",
+					std::string(lower.begin(), lower.end()));
+				return;
+			}
+		}
+	}
+
 	void OnF4SEMessage(F4SEMessage* a_msg)
 	{
 		if (!a_msg) {
@@ -207,6 +246,7 @@ namespace
 		}
 		// After every plugin's F4SEPlugin_Load: F4SE Menu Framework is loaded by now, if installed.
 		if (a_msg->type == kMessage_PostLoad || a_msg->type == kMessage_PostPostLoad) {
+			DetectGuardian();
 			ui::Register();
 			return;
 		}
@@ -287,7 +327,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("Runtime Previs Breaker 1.0.0");
+	logger::Info("Runtime Previs Breaker 1.1.0");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

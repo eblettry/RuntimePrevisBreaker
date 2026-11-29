@@ -18,6 +18,10 @@ namespace probe
 		// loaded grid cells of one. Scrapping always fixes its own cell.
 		bool settlementsOnly{ false };
 		int  settlementRadius{ 2 };
+		// If Precombine and Previs Guardian is installed, pause auto-detection
+		// (it keeps plugin-broken cells' previs on deliberately). Scrapping is
+		// still handled.
+		bool respectGuardian{ true };
 		// Detailed research dumps in the log.
 		bool verbose{ false };
 	};
@@ -32,6 +36,13 @@ namespace probe
 	// Live settings (the in-game menu changes them while playing). Thread-safe.
 	Config GetConfig();
 	void   SetConfig(const Config& a_config);
+
+	// Precombine and Previs Guardian detection (set once all plugins have loaded).
+	void SetGuardianDetected(bool a_detected);
+	bool IsGuardianDetected();
+
+	// True if auto-detection is currently running (enabled, and not paused for Guardian).
+	bool AutoDetectActive();
 
 	// Forget every fixed cell. Their previs comes back the next time each cell
 	// loads. Returns how many cells were forgotten.

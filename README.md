@@ -87,6 +87,7 @@ immediately and are written to the INI. Without the framework, edit the INI.
 | `bAutoDetectBrokenCells` | 1 | Fix cells that were already broken as they load |
 | `bSettlementsOnly` | 0 | Only auto-detect in cells with a workbench or near one |
 | `iSettlementRadius` | 2 | How many cells around a workbench count as the settlement |
+| `bRespectGuardian` | 1 | Pause auto-detection while Precombine and Previs Guardian is installed |
 | `bResetFixedCells` | 0 | One time: forget the cells stored in your save |
 | `bVerbose` | 0 | Detailed research log |
 
@@ -99,6 +100,17 @@ which cells had previs switched off right before the crash.
 The optional **DebugSymbols** download (`RuntimePrevisBreaker.pdb`, placed next
 to the DLL) lets crash loggers name this plugin's functions in their reports.
 It is not needed to play.
+
+## Precombine and Previs Guardian
+
+[Precombine and Previs Guardian](https://www.nexusmods.com/fallout4/mods/107272)
+takes the opposite approach: it stops the game from switching precombines and
+previs off when a plugin breaks them, keeping performance. If it is installed,
+this plugin detects it and pauses automatic detection, so it won't switch previs
+off in the cells Guardian is protecting. Cells you scrap in are still fixed.
+Set `bRespectGuardian=0` (or untick it in the menu) to auto-detect anyway.
+Cells fixed before Guardian was installed stay fixed until you use
+"Forget all fixed cells".
 
 ## Log
 

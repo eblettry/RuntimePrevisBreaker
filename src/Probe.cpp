@@ -23,6 +23,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -1058,7 +1059,7 @@ namespace probe
 
 			// Auto-detect cells broken before this plugin was installed. Check each
 			// cell once per session, after its refs have finished loading.
-			if (!Cfg().autoDetect || frame % 30 != 0) {
+			if (!AutoDetectActive() || frame % 30 != 0) {
 				continue;
 			}
 			const void* loaded = ReadPtr(cell, TESObjectCELL::loadedData);
@@ -1089,6 +1090,27 @@ namespace probe
 		}
 	}
 
+	namespace
+	{
+		std::atomic<bool> g_guardianDetected{ false };
+	}
+
+	void SetGuardianDetected(bool a_detected)
+	{
+		g_guardianDetected = a_detected;
+	}
+
+	bool IsGuardianDetected()
+	{
+		return g_guardianDetected;
+	}
+
+	bool AutoDetectActive()
+	{
+		const auto config = Cfg();
+		return config.autoDetect && !(config.respectGuardian && g_guardianDetected);
+	}
+
 	Config GetConfig()
 	{
 		return Cfg();
@@ -1100,8 +1122,13 @@ namespace probe
 			std::scoped_lock lock{ g_configLock };
 			g_config = a_config;
 		}
-		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} verbose={}",
-			a_config.scrapMode, a_config.autoDetect, a_config.settlementsOnly, a_config.settlementRadius, a_config.verbose);
+		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} respectGuardian={} verbose={}",
+			a_config.scrapMode, a_config.autoDetect, a_config.settlementsOnly, a_config.settlementRadius,
+			a_config.respectGuardian, a_config.verbose);
+		if (a_config.autoDetect && a_config.respectGuardian && g_guardianDetected) {
+			logger::Info("Precombine and Previs Guardian is installed: auto-detection paused (scrapping is still handled). "
+						 "Set bRespectGuardian=0 to override.");
+		}
 		// Re-evaluate loaded cells under the new settings.
 		std::scoped_lock lock{ g_lock };
 		g_checkedCells.clear();

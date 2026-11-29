@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.0] - 2026-11-29
+
+### Added
+- Detects [Precombine and Previs Guardian](https://www.nexusmods.com/fallout4/mods/107272).
+  While it is installed, automatic detection of already-broken cells pauses,
+  since Guardian deliberately keeps previs on in cells that plugins broke.
+  Cells you scrap in are still fixed. New INI setting `bRespectGuardian`
+  (default 1) and a matching checkbox in the in-game menu to override it.
+
 ## [1.0.0] - 2026-11-29
 
 First release. Tested on Fallout 4 Anniversary 1.11.221.
