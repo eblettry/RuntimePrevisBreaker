@@ -760,10 +760,25 @@ namespace probe
 			}
 		}
 
+		bool IsInterior(const void* a_cell)
+		{
+			return (ReadOr<std::uint16_t>(a_cell, TESObjectCELL::cellFlags, 0) & TESObjectCELL::kInterior) != 0;
+		}
+
+		// False for interior cells when bIncludeInteriors=0 (they are left completely alone).
+		bool CellAllowed(const void* a_cell)
+		{
+			return Cfg().includeInteriors || !IsInterior(a_cell);
+		}
+
 		void HandleScrap(const void* a_ref)
 		{
 			const void* cell = ReadPtr(a_ref, TESObjectREFR::parentCell);
 			if (!cell || Cfg().scrapMode <= 0) {
+				return;
+			}
+			if (!CellAllowed(cell)) {
+				logger::Info("FIX: interior cell {:08X} left alone (bIncludeInteriors=0)", FormID(cell));
 				return;
 			}
 			const void* cellExtra = ReadPtr(cell, TESObjectCELL::extraList);
@@ -1051,7 +1066,7 @@ namespace probe
 		for (auto it = marked.begin(); it != marked.end();) {
 			const auto [id, flags] = *it;
 			const void* cell = LookupForm(id);
-			if (!cell) {
+			if (!cell || !CellAllowed(cell)) {  // interiors excluded: keep listed, but don't touch
 				++it;
 				continue;
 			}
@@ -1090,6 +1105,9 @@ namespace probe
 
 		for (const auto& entry : loadedCells) {
 			const void* cell = entry.cell;
+			if (!CellAllowed(cell)) {
+				continue;
+			}
 			if (marked.contains(FormID(cell))) {
 				ClearPrevis(cell, "re-applied after cell load");
 				continue;
@@ -1160,9 +1178,9 @@ namespace probe
 			std::scoped_lock lock{ g_configLock };
 			g_config = a_config;
 		}
-		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} respectGuardian={} verbose={}",
+		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} includeInteriors={} respectGuardian={} verbose={}",
 			a_config.scrapMode, a_config.autoDetect, a_config.settlementsOnly, a_config.settlementRadius,
-			a_config.respectGuardian, a_config.verbose);
+			a_config.includeInteriors, a_config.respectGuardian, a_config.verbose);
 		if (a_config.autoDetect && a_config.respectGuardian && g_guardianDetected) {
 			logger::Info("Precombine and Previs Guardian is installed: auto-detection paused (scrapping is still handled). "
 						 "Set bRespectGuardian=0 to override.");

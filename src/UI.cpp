@@ -77,6 +77,14 @@ namespace ui
 			}
 			ImGuiMCP::SetItemTooltip("How many cells around a workbench count as the settlement.");
 
+			ImGuiMCP::SeparatorText("Interiors");
+			if (ImGuiMCP::Checkbox("Also fix interior cells", &config.includeInteriors)) {
+				changed = true;
+			}
+			ImGuiMCP::SetItemTooltip("Untick to leave all interiors alone (e.g. if another mod, like Scrap\n"
+									 "Everything, handles previs there). Interior cells already on the list\n"
+									 "get their previs back from their next load; tick again to restore.");
+
 			if (probe::IsGuardianDetected()) {
 				ImGuiMCP::SeparatorText("Precombine and Previs Guardian");
 				if (config.respectGuardian && config.autoDetect) {

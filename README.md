@@ -92,6 +92,7 @@ immediately and are written to the INI. Without the framework, edit the INI.
 | `bAutoDetectBrokenCells` | 1 | Fix cells that were already broken as they load |
 | `bSettlementsOnly` | 0 | Only auto-detect in cells with a workbench or near one |
 | `iSettlementRadius` | 2 | How many cells around a workbench count as the settlement |
+| `bIncludeInteriors` | 1 | 0 = leave all interior cells alone |
 | `bRespectGuardian` | 1 | Pause auto-detection while Precombine and Previs Guardian is installed |
 | `bResetFixedCells` | 0 | One time: forget the cells stored in your save |
 | `bVerbose` | 0 | Detailed research log |

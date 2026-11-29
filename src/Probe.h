@@ -18,6 +18,10 @@ namespace probe
 		// loaded grid cells of one. Scrapping always fixes its own cell.
 		bool settlementsOnly{ false };
 		int  settlementRadius{ 2 };
+		// Interior cells (e.g. The Mechanist's Lair). false = leave interiors
+		// completely alone: no fixes on scrap, no auto-detection, and previs is no
+		// longer switched off in interior cells already on the list.
+		bool includeInteriors{ true };
 		// If Precombine and Previs Guardian is installed, pause auto-detection
 		// (it keeps plugin-broken cells' previs on deliberately). Scrapping is
 		// still handled.

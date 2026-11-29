@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.0] - 2026-11-30
+
+### Added
+- `bIncludeInteriors` (default 1) and an "Also fix interior cells" checkbox in
+  the menu. Set to 0 to leave all interior cells alone, for example where
+  another mod such as Scrap Everything handles previs (The Mechanist's Lair):
+  no fixes when scrapping indoors, no auto-detection, and interior cells
+  already on the list get their previs back from their next load. They stay
+  on the list, so turning it back on restores the previous behaviour.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

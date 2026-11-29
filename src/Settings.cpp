@@ -30,6 +30,7 @@ namespace settings
 		config.autoDetect = ReadInt(L"Fix", L"bAutoDetectBrokenCells", 1) != 0;
 		config.settlementsOnly = ReadInt(L"Fix", L"bSettlementsOnly", 0) != 0;
 		config.settlementRadius = ReadInt(L"Fix", L"iSettlementRadius", 2);
+		config.includeInteriors = ReadInt(L"Fix", L"bIncludeInteriors", 1) != 0;
 		config.respectGuardian = ReadInt(L"Fix", L"bRespectGuardian", 1) != 0;
 		config.verbose = ReadInt(L"Log", L"bVerbose", 0) != 0;
 		return config;
@@ -46,6 +47,7 @@ namespace settings
 		WriteInt(L"Fix", L"bAutoDetectBrokenCells", a_config.autoDetect ? 1 : 0);
 		WriteInt(L"Fix", L"bSettlementsOnly", a_config.settlementsOnly ? 1 : 0);
 		WriteInt(L"Fix", L"iSettlementRadius", a_config.settlementRadius);
+		WriteInt(L"Fix", L"bIncludeInteriors", a_config.includeInteriors ? 1 : 0);
 		WriteInt(L"Fix", L"bRespectGuardian", a_config.respectGuardian ? 1 : 0);
 		WriteInt(L"Log", L"bVerbose", a_config.verbose ? 1 : 0);
 	}
