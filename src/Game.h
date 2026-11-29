@@ -124,6 +124,7 @@ namespace game
 	namespace ExtraType
 	{
 		constexpr std::uint8_t kCellPrevisRefs = 0x15;
+		constexpr std::uint8_t kEnableStateParent = 0x36;
 		constexpr std::uint8_t kWorkshop = 0xBF;
 		constexpr std::uint8_t kCellCombinedRefs = 0xC5;
 	}

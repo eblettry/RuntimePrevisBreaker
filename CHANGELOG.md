@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.0] - 2026-11-30
+
+### Changed
+- Stricter automatic detection, to avoid switching previs off where it isn't
+  needed:
+  - Objects controlled by an enable parent (quest- or script-controlled) are
+    ignored.
+  - Outside settlements, only precombined objects that are actually deleted
+    count. Merely disabled objects (which may be disabled temporarily by a
+    script) only count in settlement cells, where they are almost always
+    fresh scraps.
+  - Fixed cells are re-checked with the same rules, so cells that were only
+    listed because of such objects are released from their next load on.
+- The settlement radius slider in the menu applies when you let go of it,
+  instead of on every step while dragging.
+
 ## [1.3.0] - 2026-11-30
 
 ### Added

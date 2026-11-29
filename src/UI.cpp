@@ -70,8 +70,12 @@ namespace ui
 			ImGuiMCP::SetItemTooltip("Only auto-detect in cells with a workbench or near one.\n"
 									 "Scrapping always fixes its own cell either way.");
 
-			int radius = std::clamp(config.settlementRadius, 0, 5);
-			if (ImGuiMCP::SliderInt("Settlement radius (cells)", &radius, 0, 5)) {
+			// Apply when the slider is released, not on every step while dragging.
+			static int dragRadius = -1;
+			int        radius = dragRadius >= 0 ? dragRadius : std::clamp(config.settlementRadius, 0, 5);
+			ImGuiMCP::SliderInt("Settlement radius (cells)", &radius, 0, 5);
+			dragRadius = ImGuiMCP::IsItemActive() ? radius : -1;
+			if (ImGuiMCP::IsItemDeactivatedAfterEdit()) {
 				config.settlementRadius = radius;
 				changed = true;
 			}

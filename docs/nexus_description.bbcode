@@ -20,7 +20,7 @@ It switches previs [b]off[/b] for the [b]specific cells[/b] where it has become 
 
 [list]
 [*][b]When you scrap[/b] a building or static object in workshop mode, previs is switched off for that object's cell.
-[*][b]Cells that were already broken[/b] before you installed the mod are detected as they load. A cell counts as broken when its own precombine data lists an object that is now disabled or deleted. This can optionally be limited to settlements.
+[*][b]Cells that were already broken[/b] before you installed the mod are detected as they load. A cell counts as broken when its own precombine data lists an object that has been deleted (scrapped, or removed by a mod). Objects controlled by quests or scripts (enable parents) are ignored, and merely disabled objects only count in settlements. This can optionally be limited to settlements entirely.
 [*][b]It persists.[/b] The game reloads previs whenever a cell loads, so the mod switches it off again each time. The list of affected cells is stored in the F4SE co-save, so it survives saving, quitting and fast travel.
 [*][b]It lets go when a cell is fixed properly.[/b] Each session, listed cells are re-checked as they load. If one isn't broken anymore (for example, you installed a previs patch for it later), it's taken off the list and gets its previs back from its next load. The one exception: cells where you scrapped a building that isn't part of a precombine are kept, because nothing in the game data shows that damage. Those show as "kept" in the in-game menu and stay until you use "Forget all fixed cells".
 [/list]
@@ -109,7 +109,7 @@ With F4SE Menu Framework, open its menu and find [b]Runtime Previs Breaker[/b]. 
 [list]
 [*]It only deals with [b]previs[/b]. It doesn't rebuild or remove precombined meshes.
 [*]Not every flicker is broken previs. Missing LOD, mods without precombines, or other rendering issues can look similar, and this mod won't fix those.
-[*]Auto-detection is deliberately generous: any precombined object that's disabled or deleted counts. So a few cells may lose previs that didn't strictly need to. That costs some performance, never visuals.
+[*]Auto-detection can still occasionally pick a cell that didn't strictly need it (for example, a precombined object that a script disabled in a settlement without an enable parent). That costs some performance in that cell, never visuals.
 [*]Detection happens as cells load, so on a fresh install, problem areas get fixed as you visit them, not all at once.
 [/list]
 

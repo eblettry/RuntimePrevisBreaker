@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(RuntimePrevisBreaker VERSION 1.3.0 LANGUAGES CXX RC)
+project(RuntimePrevisBreaker VERSION 1.4.0 LANGUAGES CXX RC)
 
 if(NOT WIN32)
 	message(FATAL_ERROR "F4SE plugins are Windows DLLs. Build with MSVC or clang-cl targeting Windows x64.")

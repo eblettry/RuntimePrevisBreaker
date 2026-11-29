@@ -25,9 +25,11 @@ It switches previs off **only in the cells that need it, while you play**:
 
 - **When you scrap** a building/static object in workshop mode, that cell's
   previs is switched off.
-- **Cells that were already broken** (a precombined object in them is
-  disabled or deleted) are detected automatically as they load. Optionally
-  only in settlements.
+- **Cells that were already broken** (a precombined object in them was
+  deleted, i.e. scrapped or removed by a mod) are detected automatically as they
+  load. Quest/script-controlled objects (enable parents) are ignored, and
+  objects that are only disabled count only in settlements. Optionally only in
+  settlements entirely.
 - **It stays fixed**: previs is switched off again every time those cells
   reload, and the list of cells is stored in the F4SE co-save, so it survives
   quitting the game.

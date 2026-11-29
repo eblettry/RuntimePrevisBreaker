@@ -799,7 +799,17 @@ namespace probe
 
 		// A cell's precombines are broken if a ref listed in CellCombinedRefs is
 		// disabled or deleted (scrapped earlier, or removed by a mod).
-		bool IsBrokenCell(const void* a_cell, std::uint32_t& a_brokenRef)
+		// A cell's precombines are broken if a ref listed in CellCombinedRefs has been
+		// removed. Deliberately conservative to avoid false positives:
+		//  - refs with an enable parent are skipped (quest/script-controlled objects
+		//    that the game turns on and off on purpose);
+		//  - "deleted" always counts (scrapped objects end up deleted, as do refs a
+		//    mod removed);
+		//  - merely "disabled" only counts when a_countDisabled is true (settlement
+		//    cells, where a disabled precombined object is almost always a scrap from
+		//    this session that hasn't been saved as deleted yet). Elsewhere it may be
+		//    a temporarily disabled object.
+		bool IsBrokenCell(const void* a_cell, bool a_countDisabled, std::uint32_t& a_brokenRef)
 		{
 			const void* cellExtra = ReadPtr(a_cell, TESObjectCELL::extraList);
 			const auto  table = ReadHashTable(FindExtra(cellExtra, ExtraType::kCellCombinedRefs));
@@ -820,10 +830,16 @@ namespace probe
 					continue;
 				}
 				const auto flags = FormFlags(ref);
-				if ((flags & (TESForm::kDeleted | TESForm::kInitiallyDisabled)) && members.contains(FormID(ref))) {
-					a_brokenRef = FormID(ref);
-					return true;
+				const bool removed = (flags & TESForm::kDeleted) ||
+				                     (a_countDisabled && (flags & TESForm::kInitiallyDisabled));
+				if (!removed || !members.contains(FormID(ref))) {
+					continue;
 				}
+				if (FindExtra(ReadPtr(ref, TESObjectREFR::extraList), ExtraType::kEnableStateParent)) {
+					continue;  // controlled by an enable parent (quest/script); not damage
+				}
+				a_brokenRef = FormID(ref);
+				return true;
 			}
 			return false;
 		}
@@ -1061,6 +1077,19 @@ namespace probe
 			revalidated = g_revalidated;
 		}
 
+		std::vector<LoadedCell> loadedCells;
+		VisitLoadedCells([&](const void* a_cell, int a_x, int a_y) {
+			loadedCells.push_back({ a_cell, a_x, a_y });
+		});
+		const auto inSettlement = [&](const void* a_cell) {
+			for (const auto& entry : loadedCells) {
+				if (entry.cell == a_cell) {
+					return IsSettlementCell(entry, loadedCells);
+				}
+			}
+			return IsSettlementCell({ a_cell, -1, -1 }, loadedCells);
+		};
+
 		// Keep previs off in marked cells: the game reloads it when a cell reloads.
 		// Look each cell up fresh every time; cells can be destroyed and recreated.
 		for (auto it = marked.begin(); it != marked.end();) {
@@ -1078,7 +1107,7 @@ namespace probe
 			if (!(flags & kCellSticky) && !revalidated.contains(id) && loaded &&
 				ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false)) {
 				std::uint32_t brokenRef = 0;
-				const bool    stillBroken = IsBrokenCell(cell, brokenRef);
+				const bool    stillBroken = IsBrokenCell(cell, inSettlement(cell), brokenRef);
 				{
 					std::scoped_lock lock{ g_lock };
 					g_revalidated.insert(id);
@@ -1097,11 +1126,6 @@ namespace probe
 			ClearPrevis(cell, "re-applied after cell load");
 			++it;
 		}
-
-		std::vector<LoadedCell> loadedCells;
-		VisitLoadedCells([&](const void* a_cell, int a_x, int a_y) {
-			loadedCells.push_back({ a_cell, a_x, a_y });
-		});
 
 		for (const auto& entry : loadedCells) {
 			const void* cell = entry.cell;
@@ -1138,7 +1162,7 @@ namespace probe
 				g_checkedCells.insert(cell);
 			}
 			std::uint32_t brokenRef = 0;
-			if (IsBrokenCell(cell, brokenRef)) {
+			if (IsBrokenCell(cell, inSettlement(cell), brokenRef)) {
 				const auto why = std::format("auto-detected{}: precombined ref {:08X} is disabled/deleted",
 					Cfg().settlementsOnly ? " in settlement" : "", brokenRef);
 				MarkCell(cell, why.c_str());
