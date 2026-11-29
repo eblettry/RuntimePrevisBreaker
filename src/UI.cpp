@@ -15,6 +15,13 @@
 #include <string>
 #include <vector>
 
+// The header names RE::InputEvent (from CommonLibF4) in one callback type; this
+// plugin doesn't use CommonLibF4 or input callbacks, so a declaration is enough.
+namespace RE
+{
+	class InputEvent;
+}
+
 #include "F4SEMenuFramework.h"  // NOMINMAX and the <codecvt> deprecation silencer are set in CMakeLists.txt
 
 namespace ui
