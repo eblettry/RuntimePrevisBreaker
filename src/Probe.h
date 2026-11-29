@@ -48,7 +48,19 @@ namespace probe
 	// loads. Returns how many cells were forgotten.
 	std::size_t ForgetAllCells();
 
-	// Co-save support: cell form IDs that have previs switched off.
+	// A cell with previs switched off. Sticky cells were marked by scrapping a
+	// non-precombined building; nothing in the game data shows that damage, so
+	// they are never removed by the per-session re-check.
+	struct MarkedCell
+	{
+		std::uint32_t formID;
+		bool          sticky;
+	};
+
+	std::vector<MarkedCell> GetMarkedCells();
+	void                    AddMarkedCells(const std::vector<MarkedCell>& a_cells);
+
+	// Co-save support (record version 1: IDs only, treated as non-sticky).
 	std::vector<std::uint32_t> GetMarkedCellIDs();
 	void                       AddMarkedCellIDs(const std::vector<std::uint32_t>& a_ids);
 	void                       Revert();

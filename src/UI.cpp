@@ -128,14 +128,21 @@ namespace ui
 
 		void __stdcall RenderCells()
 		{
-			auto ids = probe::GetMarkedCellIDs();
-			std::sort(ids.begin(), ids.end());
-			ImGuiMCP::Text("%zu cell(s) with previs switched off:", ids.size());
+			auto cells = probe::GetMarkedCells();
+			std::sort(cells.begin(), cells.end(), [](const auto& a_lhs, const auto& a_rhs) { return a_lhs.formID < a_rhs.formID; });
+			ImGuiMCP::Text("%zu cell(s) with previs switched off:", cells.size());
 			ImGuiMCP::TextDisabled("Form IDs, for looking them up in xEdit. Details are in RuntimePrevisBreaker.log.");
+			ImGuiMCP::TextDisabled("Cells are re-checked each session and removed once they're no longer broken");
+			ImGuiMCP::TextDisabled("(e.g. after installing a previs patch), except \"kept\" ones: you scrapped a");
+			ImGuiMCP::TextDisabled("building there that the game data doesn't record, so they stay until you forget them.");
 			ImGuiMCP::Separator();
 			if (ImGuiMCP::BeginChild("cells")) {
-				for (const auto id : ids) {
-					ImGuiMCP::Text("%08X", id);
+				for (const auto& cell : cells) {
+					if (cell.sticky) {
+						ImGuiMCP::Text("%08X  (kept)", cell.formID);
+					} else {
+						ImGuiMCP::Text("%08X", cell.formID);
+					}
 				}
 			}
 			ImGuiMCP::EndChild();

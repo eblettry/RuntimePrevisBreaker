@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0] - 2026-11-30
+
+### Added
+- Fixed cells are re-checked once per session when they load. If a cell is no
+  longer broken (for example because a previs patch now regenerates its data),
+  it is taken off the list and the game's own previs is used again from its
+  next load. Cells marked because you scrapped a building that isn't part of a
+  precombine are kept ("kept" in the menu), since nothing in the game data
+  shows that damage.
+
+### Changed
+- Co-save format version 2 (stores the "kept" flag). Saves from 1.0/1.1 load
+  fine. Saves made with 1.2.0 lose their cell list if loaded with an older
+  version; cells are then simply detected again.
+
 ## [1.1.0] - 2026-11-29
 
 ### Added

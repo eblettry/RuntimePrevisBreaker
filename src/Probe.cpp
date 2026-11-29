@@ -237,7 +237,10 @@ namespace probe
 			return g_config;
 		}
 		std::mutex                                     g_lock;
-		std::unordered_set<std::uint32_t>              g_markedCells;   // cell formIDs with previs switched off
+		constexpr std::uint32_t kCellSticky = 1u << 0;  // marked by scrapping a non-precombined object
+
+		std::unordered_map<std::uint32_t, std::uint32_t> g_markedCells;  // cell formID -> CellFlag bits; previs switched off
+		std::unordered_set<std::uint32_t>              g_revalidated;   // marked cells re-checked this session
 		std::unordered_set<const void*>                g_checkedCells;  // auto-detect: already evaluated this session
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
@@ -741,14 +744,16 @@ namespace probe
 			return ok;
 		}
 
-		void MarkCell(const void* a_cell, const char* a_why)
+		void MarkCell(const void* a_cell, const char* a_why, std::uint32_t a_flags = 0)
 		{
 			if (!a_cell || FormType(a_cell) != kFormTypeCELL) {
 				return;
 			}
 			{
 				std::scoped_lock lock{ g_lock };
-				g_markedCells.insert(FormID(a_cell));
+				auto& flags = g_markedCells[FormID(a_cell)];
+				flags |= a_flags;
+				g_revalidated.insert(FormID(a_cell));  // just evaluated; no need to re-check this session
 			}
 			if (!ClearPrevis(a_cell, a_why)) {
 				logger::Info("FIX: cell {:08X} marked ({}); it has no previs loaded right now", FormID(a_cell), a_why);
@@ -769,7 +774,9 @@ namespace probe
 			if (precombined) {
 				MarkCell(cell, "scrapped a precombined object");
 			} else if (Cfg().scrapMode >= 2 && staticLike) {
-				MarkCell(cell, "scrapped a building/static object");
+				// Sticky: nothing in the cell's precombine data shows this damage, so a
+				// re-check (or a previs patch) can't tell whether it's still needed.
+				MarkCell(cell, "scrapped a building/static object", kCellSticky);
 			} else if (Cfg().verbose) {
 				logger::Info("FIX: scrapped object is not precombined or static; previs left alone");
 			}
@@ -1031,18 +1038,49 @@ namespace probe
 		static std::uint32_t frame = 0;
 		++frame;
 
-		std::unordered_set<std::uint32_t> marked;
+		std::unordered_map<std::uint32_t, std::uint32_t> marked;
+		std::unordered_set<std::uint32_t>                revalidated;
 		{
 			std::scoped_lock lock{ g_lock };
 			marked = g_markedCells;
+			revalidated = g_revalidated;
 		}
 
 		// Keep previs off in marked cells: the game reloads it when a cell reloads.
 		// Look each cell up fresh every time; cells can be destroyed and recreated.
-		for (const auto id : marked) {
-			if (const void* cell = LookupForm(id)) {
-				ClearPrevis(cell, "re-applied after cell load");
+		for (auto it = marked.begin(); it != marked.end();) {
+			const auto [id, flags] = *it;
+			const void* cell = LookupForm(id);
+			if (!cell) {
+				++it;
+				continue;
 			}
+
+			// Once per session, re-check non-sticky cells after their refs load. If the
+			// cell is no longer broken (e.g. a previs patch regenerated its data), take
+			// it off the list; the game's previs is used from its next load on.
+			const void* loaded = ReadPtr(cell, TESObjectCELL::loadedData);
+			if (!(flags & kCellSticky) && !revalidated.contains(id) && loaded &&
+				ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false)) {
+				std::uint32_t brokenRef = 0;
+				const bool    stillBroken = IsBrokenCell(cell, brokenRef);
+				{
+					std::scoped_lock lock{ g_lock };
+					g_revalidated.insert(id);
+					if (!stillBroken) {
+						g_markedCells.erase(id);
+					}
+				}
+				if (!stillBroken) {
+					logger::Info("FIX: cell {:08X} is no longer broken (previs patch installed?); its previs "
+								 "comes back from the next time it loads", id);
+					it = marked.erase(it);
+					continue;
+				}
+			}
+
+			ClearPrevis(cell, "re-applied after cell load");
+			++it;
 		}
 
 		std::vector<LoadedCell> loadedCells;
@@ -1139,27 +1177,55 @@ namespace probe
 		std::scoped_lock lock{ g_lock };
 		const auto       count = g_markedCells.size();
 		g_markedCells.clear();
+		g_revalidated.clear();
 		g_checkedCells.clear();
 		logger::Info("forgot {} fixed cell(s); their previs comes back the next time each cell loads", count);
 		return count;
 	}
 
-	std::vector<std::uint32_t> GetMarkedCellIDs()
+	std::vector<MarkedCell> GetMarkedCells()
+	{
+		std::scoped_lock        lock{ g_lock };
+		std::vector<MarkedCell> cells;
+		cells.reserve(g_markedCells.size());
+		for (const auto& [id, flags] : g_markedCells) {
+			cells.push_back({ id, (flags & kCellSticky) != 0 });
+		}
+		return cells;
+	}
+
+	void AddMarkedCells(const std::vector<MarkedCell>& a_cells)
 	{
 		std::scoped_lock lock{ g_lock };
-		return { g_markedCells.begin(), g_markedCells.end() };
+		for (const auto& cell : a_cells) {
+			g_markedCells[cell.formID] |= cell.sticky ? kCellSticky : 0u;
+		}
+	}
+
+	std::vector<std::uint32_t> GetMarkedCellIDs()
+	{
+		std::scoped_lock         lock{ g_lock };
+		std::vector<std::uint32_t> ids;
+		ids.reserve(g_markedCells.size());
+		for (const auto& entry : g_markedCells) {
+			ids.push_back(entry.first);
+		}
+		return ids;
 	}
 
 	void AddMarkedCellIDs(const std::vector<std::uint32_t>& a_ids)
 	{
 		std::scoped_lock lock{ g_lock };
-		g_markedCells.insert(a_ids.begin(), a_ids.end());
+		for (const auto id : a_ids) {
+			g_markedCells.try_emplace(id, 0u);
+		}
 	}
 
 	void Revert()
 	{
 		std::scoped_lock lock{ g_lock };
 		g_markedCells.clear();
+		g_revalidated.clear();
 		g_checkedCells.clear();
 		g_workshopCache.clear();
 	}

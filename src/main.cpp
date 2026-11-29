@@ -29,7 +29,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "RuntimePrevisBreaker";
-	constexpr std::uint32_t kPluginVersion = 0x01010000;  // 1.1.0, packed like MAKE_EXE_VERSION(1, 1, 0)
+	constexpr std::uint32_t kPluginVersion = 0x01020000;  // 1.2.0, packed like MAKE_EXE_VERSION(1, 2, 0)
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -155,19 +155,23 @@ namespace
 
 	constexpr std::uint32_t kUniqueID = 'PVPB';
 	constexpr std::uint32_t kRecordCells = 'CELS';
-	constexpr std::uint32_t kRecordVersion = 1;
+	// Record versions: 1 = u32 count, count x u32 formID (1.0-1.1)
+	//                  2 = u32 count, count x { u32 formID, u32 flags } (1.2+; flag bit 0 = sticky)
+	constexpr std::uint32_t kRecordVersion = 2;
+	constexpr std::uint32_t kFlagSticky = 1u << 0;
 
 	void OnSave(const F4SESerializationInterface* a_intfc)
 	{
-		const auto ids = probe::GetMarkedCellIDs();
+		const auto cells = probe::GetMarkedCells();
 		if (a_intfc->OpenRecord(kRecordCells, kRecordVersion)) {
-			const auto count = static_cast<std::uint32_t>(ids.size());
+			const auto count = static_cast<std::uint32_t>(cells.size());
 			a_intfc->WriteRecordData(&count, sizeof(count));
-			if (count) {
-				a_intfc->WriteRecordData(ids.data(), count * sizeof(std::uint32_t));
+			for (const auto& cell : cells) {
+				const std::uint32_t entry[2] = { cell.formID, cell.sticky ? kFlagSticky : 0u };
+				a_intfc->WriteRecordData(entry, sizeof(entry));
 			}
 		}
-		logger::Info("co-save: saved {} cell(s) with previs off", ids.size());
+		logger::Info("co-save: saved {} cell(s) with previs off", cells.size());
 	}
 
 	void OnLoad(const F4SESerializationInterface* a_intfc)
@@ -175,27 +179,30 @@ namespace
 		probe::Revert();
 		std::uint32_t type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(&type, &version, &length)) {
-			if (type != kRecordCells || version != kRecordVersion) {
+			if (type != kRecordCells || (version != 1 && version != 2)) {
 				continue;
 			}
 			std::uint32_t count = 0;
 			a_intfc->ReadRecordData(&count, sizeof(count));
-			std::vector<std::uint32_t> ids;
+			std::vector<probe::MarkedCell> cells;
 			for (std::uint32_t i = 0; i < count && i < 100'000; ++i) {
-				std::uint32_t oldID = 0, newID = 0;
+				std::uint32_t oldID = 0, flags = 0, newID = 0;
 				if (a_intfc->ReadRecordData(&oldID, sizeof(oldID)) != sizeof(oldID)) {
 					break;
 				}
+				if (version >= 2 && a_intfc->ReadRecordData(&flags, sizeof(flags)) != sizeof(flags)) {
+					break;
+				}
 				if (a_intfc->ResolveFormID(oldID, &newID)) {  // handles load-order changes
-					ids.push_back(newID);
+					cells.push_back({ newID, (flags & kFlagSticky) != 0 });
 				}
 			}
 			if (g_resetFixedCells) {
-				logger::Info("co-save: bResetFixedCells=1, discarded {} saved cell(s); previs is back on there until re-detected", ids.size());
+				logger::Info("co-save: bResetFixedCells=1, discarded {} saved cell(s); previs is back on there until re-detected", cells.size());
 				continue;
 			}
-			probe::AddMarkedCellIDs(ids);
-			logger::Info("co-save: loaded {} cell(s) with previs off", ids.size());
+			probe::AddMarkedCells(cells);
+			logger::Info("co-save: loaded {} cell(s) with previs off", cells.size());
 		}
 	}
 
@@ -330,7 +337,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("Runtime Previs Breaker 1.1.0");
+	logger::Info("Runtime Previs Breaker 1.2.0");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

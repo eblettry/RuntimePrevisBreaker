@@ -31,6 +31,11 @@ It switches previs off **only in the cells that need it, while you play**:
 - **It stays fixed**: previs is switched off again every time those cells
   reload, and the list of cells is stored in the F4SE co-save, so it survives
   quitting the game.
+- **It notices when a cell gets fixed properly**: each session, listed cells
+  are re-checked as they load. If one isn't broken anymore (for example, you
+  installed a previs patch for it), it's taken off the list and gets its previs
+  back. Cells where you scrapped a building that isn't part of a precombine are
+  kept, because nothing in the game data shows that damage.
 
 Every other cell keeps previs. Removing the plugin is safe: the game simply
 uses its normal previs again.
