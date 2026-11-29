@@ -28,9 +28,9 @@ namespace logger
 			}
 			CoTaskMemFree(raw);
 			if (docs.empty()) {
-				return "PrevisProbe.log";
+				return "RuntimePrevisBreaker.log";
 			}
-			return docs / "My Games" / "Fallout4" / "F4SE" / "PrevisProbe.log";
+			return docs / "My Games" / "Fallout4" / "F4SE" / "RuntimePrevisBreaker.log";
 		}
 	}
 

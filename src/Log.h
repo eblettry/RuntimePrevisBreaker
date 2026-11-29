@@ -6,7 +6,7 @@
 
 namespace logger
 {
-	// Opens Documents\My Games\Fallout4\F4SE\PrevisProbe.log (truncating it).
+	// Opens Documents\My Games\Fallout4\F4SE\RuntimePrevisBreaker.log (truncating it).
 	bool Open();
 
 	void Write(std::string_view a_line);

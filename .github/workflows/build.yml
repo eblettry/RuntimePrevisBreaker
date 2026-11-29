@@ -21,13 +21,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package/F4SE/Plugins | Out-Null
-          Copy-Item build/Release/PrevisProbe.dll package/F4SE/Plugins/
-          Copy-Item build/Release/PrevisProbe.pdb package/F4SE/Plugins/
-          Copy-Item PrevisProbe.ini package/F4SE/Plugins/
+          Copy-Item build/Release/RuntimePrevisBreaker.dll package/F4SE/Plugins/
+          Copy-Item build/Release/RuntimePrevisBreaker.pdb package/F4SE/Plugins/
+          Copy-Item RuntimePrevisBreaker.ini package/F4SE/Plugins/
           Copy-Item README.md package/
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: PrevisProbe
+          name: RuntimePrevisBreaker
           path: package/

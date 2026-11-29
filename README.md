@@ -1,81 +1,98 @@
-# Previs Probe 0.7.1
+# Runtime Previs Breaker
 
-An F4SE plugin that fixes the flickering, disappearing buildings and holes you
-get after scrapping settlement objects that previs/precombines depended on.
-It does this by switching previs off for only the affected cells (see
-"The fix" below). It also logs what it finds, which is how the fix was
-worked out.
+An F4SE plugin for Fallout 4 that fixes the **flickering, disappearing buildings
+and see-through holes** you get after scrapping settlement objects.
+
+## The problem
+
+Fallout 4 speeds up rendering with two kinds of precomputed data:
+
+- **Precombines**: many static objects merged into one mesh.
+- **Previs**: per-cell data saying what can be seen from where, so hidden
+  things are not drawn.
+
+Both are built by Bethesda's tools and never updated while you play. When you
+scrap an object that was part of a precombine (with Scrap Everything, for
+example), or a building previs counted on, that data goes stale. The game keeps
+hiding things that should now be visible: flickering, vanishing buildings, holes.
+
+The usual fix is a "previs breaker" patch made in xEdit, or regenerating
+previs with the Creation Kit. Both are done offline, per load order.
+
+## What this plugin does
+
+It switches previs off **only in the cells that need it, while you play**:
+
+- **When you scrap** a building/static object in workshop mode, that cell's
+  previs is switched off.
+- **Cells that were already broken** (a precombined object in them is
+  disabled or deleted) are detected automatically as they load. Optionally
+  only in settlements.
+- **It stays fixed**: previs is switched off again every time those cells
+  reload, and the list of cells is stored in the F4SE co-save, so it survives
+  quitting the game.
+
+Every other cell keeps previs. Removing the plugin is safe: the game simply
+uses its normal previs again.
+
+## Cost
+
+Cells with previs off lose that culling, so they render somewhat slower.
+Settlements are usually fairly open, so the difference there tends to be small.
+If you want to limit it, turn on `bSettlementsOnly`.
+
+## Requirements
+
+- [F4SE](https://f4se.silverlock.org/) for your game version
+- [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) for your game version
 
 ## Supported game versions
 
 One DLL for all non-VR versions:
 
-| Game | F4SE | Address Library file |
-|---|---|---|
-| Old-Gen 1.10.163 | 0.6.23 | `version-1-10-163-0.bin` |
-| Next-Gen 1.10.984 | 0.7.x | `version-1-10-984-0.bin` |
-| Anniversary 1.11.x | 0.7.x | `version-1-11-xxx-0.bin` |
-
-The plugin reads the game version from `Fallout4.exe` and loads the matching
-Address Library file, so you only need the right Address Library installed.
-
-Tested on Anniversary 1.11.221. On Old-Gen the fix uses fallbacks: fixed cells
-are re-applied from a 200 ms main-thread task (F4SE 0.6.x has no per-frame
-task), and auto-detection of already-broken cells only checks the cell you are
-standing in (the Old-Gen address of the loaded-cell list is not known).
-
-## Requirements
-
-- F4SE for your game version
-- [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) for your game version
+| Game | Status |
+|---|---|
+| Anniversary 1.11.x | Tested on 1.11.221 |
+| Next-Gen 1.10.984 | Should work, untested |
+| Old-Gen 1.10.163 | Should work, untested. Auto-detection only checks the cell you are standing in, and fixes are re-applied from a 200 ms task instead of every frame |
 
 ## Install
 
-Put `PrevisProbe.dll` in `Data/F4SE/Plugins/` (or install the zip with your mod manager).
+Install with your mod manager, or copy `F4SE/Plugins/RuntimePrevisBreaker.dll`
+and `RuntimePrevisBreaker.ini` into `Data/F4SE/Plugins/`.
 
-## How to test
+## Settings
 
-1. Start the game and load a save near a settlement with precombines, e.g. Sanctuary.
-2. Check that `Documents/My Games/Fallout4/F4SE/PrevisProbe.log` contains
-   `registered ...` lines and `ready.`
-3. Go to the workbench and **enter workshop mode** (the plugin takes its
-   "before" snapshot of the workshop's cell at this point).
-4. Scrap a few things:
-   - something vanilla-scrappable (a dead tree, a car, trash)
-   - if you use Scrap Everything or similar, a **wall, fence or building piece**
-     that causes previs problems when scrapped
-5. Note which objects caused flicker or holes, if any.
-6. Quit and send the log, along with your notes from step 5.
+`Data/F4SE/Plugins/RuntimePrevisBreaker.ini`:
 
-## The fix: per-cell previs off
+| Setting | Default | Meaning |
+|---|---|---|
+| `iScrapMode` | 2 | 0 = off, 1 = only precombined objects, 2 = any building/static object |
+| `bAutoDetectBrokenCells` | 1 | Fix cells that were already broken as they load |
+| `bSettlementsOnly` | 0 | Only auto-detect in cells with a workbench or near one |
+| `iSettlementRadius` | 2 | How many cells around a workbench count as the settlement |
+| `bResetFixedCells` | 0 | One time: forget the cells stored in your save |
+| `bVerbose` | 0 | Detailed research log |
 
-Scrapping objects that were part of a precombine (or buildings that previs
-counted as walls) leaves the cell's previs data out of date, so the game hides
-things it should draw: flickering, disappearing buildings, holes. PrevisProbe
-switches previs off for just the affected cell:
+## Log
 
-- when you scrap a building/static object in workshop mode (`iScrapMode`),
-- for cells that were already broken before you installed it (`bAutoDetectBrokenCells`),
-- again every time those cells reload, and the list of cells is stored in the
-  F4SE co-save so it survives quitting the game.
+`Documents/My Games/Fallout4/F4SE/RuntimePrevisBreaker.log`. Every cell that
+gets its previs switched off has a `FIX:` line saying why.
 
-Cost: those cells lose previs culling, so they render a little slower. Every
-other cell keeps previs. Settings are in `Data/F4SE/Plugins/PrevisProbe.ini`.
-The log shows a `FIX:` line each time a cell is changed.
+## How it works
 
-## What to look for in the log
-
-- `>>> LIKELY PRECOMBINED`: the object had no 3D of its own before scrapping,
-  which means it was drawn as part of a combined mesh.
-- `CellCombinedRefs: ref POINTER/FORMID found`: the cell's extra data lists
-  this reference. That would be the hook for detecting breakage.
-- `preCombined[...]` / `combinedObjects ... children=`: the cell's combined
-  geometry. Compare these before (workshop entry) and after a scrap.
+Each cell keeps a table of which objects belong to its precombines (the
+`CellCombinedRefs` extra data) and a pointer to its loaded previs data. The
+plugin listens for workshop scrap events, checks the table, and clears the
+previs pointer for affected cells. The old data is not freed, since the
+renderer may still be using it. All game memory is read through guarded reads,
+and the only write is that one pointer, on cells looked up live in the game's
+form table.
 
 ## Building
 
-GitHub Actions builds the DLL on every push (see the Actions tab, artifact
-`PrevisProbe`). Locally: Visual Studio 2022 with C++, then
+GitHub Actions builds the DLL on every push (Actions tab, artifact
+`RuntimePrevisBreaker`). Locally, with Visual Studio 2022:
 
 ```bat
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -85,5 +102,6 @@ cmake --build build --config Release
 ## Credits
 
 Structure layouts and Address Library IDs come from
-[CommonLibF4](https://github.com/alandtse/CommonLibF4) (MIT) and
-[libxse/commonlibf4](https://github.com/libxse/commonlibf4).
+[CommonLibF4 (alandtse)](https://github.com/alandtse/CommonLibF4) and
+[CommonLibF4 (libxse)](https://github.com/libxse/commonlibf4).
+F4SE interface definitions follow [F4SE](https://github.com/ianpatt/f4se).

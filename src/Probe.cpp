@@ -23,6 +23,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <functional>
@@ -725,7 +726,10 @@ namespace probe
 			auto*       slot = const_cast<std::byte*>(static_cast<const std::byte*>(a_cell)) + TESObjectCELL::visibilityData;
 			const void* null = nullptr;
 			const bool  ok = SafeWriteRaw(slot, &null, sizeof(null));
-			logger::Info("FIX: previs OFF for cell {:08X} ({}){}", FormID(a_cell), a_why, ok ? "" : " - WRITE FAILED");
+			const bool  routine = std::strcmp(a_why, "re-applied after cell load") == 0;
+			if (!ok || !routine || g_config.verbose) {
+				logger::Info("FIX: previs OFF for cell {:08X} ({}){}", FormID(a_cell), a_why, ok ? "" : " - WRITE FAILED");
+			}
 			return ok;
 		}
 
@@ -794,7 +798,9 @@ namespace probe
 			return false;
 		}
 
-		void VisitLoadedCells(const std::function<void(const void*)>& a_visit)
+		// a_visit(cell, gridX, gridY); grid position is -1/-1 for interiors and the
+		// Old-Gen player-cell fallback.
+		void VisitLoadedCells(const std::function<void(const void*, int, int)>& a_visit)
 		{
 			static const std::uintptr_t tesGlobal = addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng);
 			if (!tesGlobal) {
@@ -803,7 +809,7 @@ namespace probe
 				const void* player = playerGlobal ? ReadPtr(reinterpret_cast<const void*>(playerGlobal), 0) : nullptr;
 				const void* cell = ReadPtr(player, TESObjectREFR::parentCell);
 				if (cell && FormType(cell) == kFormTypeCELL) {
-					a_visit(cell);
+					a_visit(cell, -1, -1);
 				}
 				return;
 			}
@@ -818,14 +824,66 @@ namespace probe
 				for (std::uint32_t i = 0; i < dim * dim; ++i) {
 					const void* cell = ReadPtr(cells, i * sizeof(void*));
 					if (cell && FormType(cell) == kFormTypeCELL) {
-						a_visit(cell);
+						a_visit(cell, static_cast<int>(i % dim), static_cast<int>(i / dim));
 					}
 				}
 			}
 			const void* interior = ReadPtr(tes, TES::interiorCell);
 			if (interior && FormType(interior) == kFormTypeCELL) {
-				a_visit(interior);
+				a_visit(interior, -1, -1);
 			}
+		}
+
+		// Does this cell contain a workbench? Workshop references carry
+		// Workshop::ExtraData (extra type 0xBF). Cached per cell form ID.
+		std::unordered_map<std::uint32_t, bool> g_workshopCache;
+
+		bool CellHasWorkshop(const void* a_cell)
+		{
+			const auto id = FormID(a_cell);
+			if (const auto it = g_workshopCache.find(id); it != g_workshopCache.end()) {
+				return it->second;
+			}
+			bool       found = false;
+			const auto refs = ReadBSTArray(a_cell, TESObjectCELL::references);
+			for (std::uint32_t i = 0; i < refs.size && !found; ++i) {
+				const void* ref = ReadPtr(refs.data, i * sizeof(void*));
+				found = ref && FindExtra(ReadPtr(ref, TESObjectREFR::extraList), ExtraType::kWorkshop);
+			}
+			// Only cache once the cell's refs are fully loaded, so a half-loaded cell is re-checked.
+			const void* loaded = ReadPtr(a_cell, TESObjectCELL::loadedData);
+			if (ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false)) {
+				g_workshopCache[id] = found;
+			}
+			return found;
+		}
+
+		struct LoadedCell
+		{
+			const void* cell;
+			int         x;
+			int         y;
+		};
+
+		// Settlement cell: has a workbench, or is within settlementRadius grid cells of one.
+		bool IsSettlementCell(const LoadedCell& a_cell, const std::vector<LoadedCell>& a_loaded)
+		{
+			if (CellHasWorkshop(a_cell.cell)) {
+				return true;
+			}
+			if (a_cell.x < 0) {
+				return false;  // interior without a workbench, or no grid position known
+			}
+			for (const auto& other : a_loaded) {
+				if (other.x < 0 || other.cell == a_cell.cell) {
+					continue;
+				}
+				const int dist = std::max(std::abs(other.x - a_cell.x), std::abs(other.y - a_cell.y));
+				if (dist <= g_config.settlementRadius && CellHasWorkshop(other.cell)) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		void DumpRef(const void* a_ref, const char* a_what)
@@ -896,6 +954,9 @@ namespace probe
 					logger::Info("SCRAPPED {} base {}", FormLabel(a_event.objectDestroyed),
 						FormLabel(ReadPtr(a_event.objectDestroyed, TESObjectREFR::objectReference)));
 				}
+				if (const void* wsCell = ReadPtr(a_event.workshop, TESObjectREFR::parentCell)) {
+					g_workshopCache[FormID(wsCell)] = true;
+				}
 				HandleScrap(a_event.objectDestroyed);
 				return BSEventNotifyControl::kContinue;
 			}
@@ -920,9 +981,14 @@ namespace probe
 			BSEventNotifyControl ProcessEvent(const WorkshopModeEvent& a_event, void*) override
 			{
 				logger::Info("==================================================================");
-				logger::Info("WORKSHOP MODE {} workshop {}", a_event.start ? "ENTER" : "EXIT", FormLabel(a_event.workshop));
+				logger::Info("WORKSHOP MODE {} workshop {} (has workshop extra data: {})", a_event.start ? "ENTER" : "EXIT",
+					FormLabel(a_event.workshop),
+					FindExtra(ReadPtr(a_event.workshop, TESObjectREFR::extraList), ExtraType::kWorkshop) ? "yes" : "NO");
 				if (a_event.start) {
 					const void* cell = ReadPtr(a_event.workshop, TESObjectREFR::parentCell);
+					if (cell) {
+						g_workshopCache[FormID(cell)] = true;  // settlement anchor, even without workshop extra data
+					}
 					if (g_config.verbose) {
 						DumpCell(cell, "workshop's cell", true);
 						SnapshotCell(cell);
@@ -971,34 +1037,49 @@ namespace probe
 			}
 		}
 
-		VisitLoadedCells([&](const void* a_cell) {
-			if (marked.contains(FormID(a_cell))) {
-				ClearPrevis(a_cell, "re-applied after cell load");
-				return;
+		std::vector<LoadedCell> loadedCells;
+		VisitLoadedCells([&](const void* a_cell, int a_x, int a_y) {
+			loadedCells.push_back({ a_cell, a_x, a_y });
+		});
+
+		for (const auto& entry : loadedCells) {
+			const void* cell = entry.cell;
+			if (marked.contains(FormID(cell))) {
+				ClearPrevis(cell, "re-applied after cell load");
+				continue;
 			}
 
 			// Auto-detect cells broken before this plugin was installed. Check each
 			// cell once per session, after its refs have finished loading.
 			if (!g_config.autoDetect || frame % 30 != 0) {
-				return;
+				continue;
 			}
-			const void* loaded = ReadPtr(a_cell, TESObjectCELL::loadedData);
+			const void* loaded = ReadPtr(cell, TESObjectCELL::loadedData);
 			if (!loaded || !ReadOr<bool>(loaded, LOADED_CELL_DATA::refsFullyLoaded, false) ||
-				!ReadPtr(a_cell, TESObjectCELL::visibilityData)) {
-				return;
+				!ReadPtr(cell, TESObjectCELL::visibilityData)) {
+				continue;
 			}
 			{
 				std::scoped_lock lock{ g_lock };
-				if (!g_checkedCells.insert(a_cell).second) {
-					return;
+				if (g_checkedCells.contains(cell)) {
+					continue;
 				}
 			}
-			std::uint32_t brokenRef = 0;
-			if (IsBrokenCell(a_cell, brokenRef)) {
-				const auto why = std::format("auto-detected: precombined ref {:08X} is disabled/deleted", brokenRef);
-				MarkCell(a_cell, why.c_str());
+			// Settlements only: skip (but re-check later, a workbench may load in range).
+			if (g_config.settlementsOnly && !IsSettlementCell(entry, loadedCells)) {
+				continue;
 			}
-		});
+			{
+				std::scoped_lock lock{ g_lock };
+				g_checkedCells.insert(cell);
+			}
+			std::uint32_t brokenRef = 0;
+			if (IsBrokenCell(cell, brokenRef)) {
+				const auto why = std::format("auto-detected{}: precombined ref {:08X} is disabled/deleted",
+					g_config.settlementsOnly ? " in settlement" : "", brokenRef);
+				MarkCell(cell, why.c_str());
+			}
+		}
 	}
 
 	std::vector<std::uint32_t> GetMarkedCellIDs()
@@ -1018,12 +1099,14 @@ namespace probe
 		std::scoped_lock lock{ g_lock };
 		g_markedCells.clear();
 		g_checkedCells.clear();
+		g_workshopCache.clear();
 	}
 
 	bool Install(const Config& a_config)
 	{
 		g_config = a_config;
-		logger::Info("config: scrapMode={} autoDetect={} verbose={}", g_config.scrapMode, g_config.autoDetect, g_config.verbose);
+		logger::Info("config: scrapMode={} autoDetect={} settlementsOnly={} settlementRadius={} verbose={}",
+			g_config.scrapMode, g_config.autoDetect, g_config.settlementsOnly, g_config.settlementRadius, g_config.verbose);
 		if (!addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng)) {
 			logger::Info("note: loaded-cell list not available on this game version; auto-detection only checks the cell you are in");
 		}

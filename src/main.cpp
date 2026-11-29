@@ -22,8 +22,8 @@
 
 namespace
 {
-	constexpr const char*   kPluginName = "PrevisProbe";
-	constexpr std::uint32_t kPluginVersion = 8;  // 0.7.1
+	constexpr const char*   kPluginName = "RuntimePrevisBreaker";
+	constexpr std::uint32_t kPluginVersion = 9;  // 0.8.0
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -84,6 +84,7 @@ namespace
 	constexpr std::uint32_t kF4SE_0_7_0 = 0x00070000;  // MAKE_EXE_VERSION(0, 7, 0)
 
 	bool g_installed = false;
+	bool g_resetFixedCells = false;  // read from the INI at startup, before any save loads
 
 	class FrameTask final : public ITaskDelegate
 	{
@@ -181,6 +182,10 @@ namespace
 					ids.push_back(newID);
 				}
 			}
+			if (g_resetFixedCells) {
+				logger::Info("co-save: bResetFixedCells=1, discarded {} saved cell(s); previs is back on there until re-detected", ids.size());
+				continue;
+			}
 			probe::AddMarkedCellIDs(ids);
 			logger::Info("co-save: loaded {} cell(s) with previs off", ids.size());
 		}
@@ -205,12 +210,15 @@ namespace
 			return;
 		}
 		installed = true;
-		// Data/F4SE/Plugins/PrevisProbe.ini
-		constexpr auto ini = L".\\Data\\F4SE\\Plugins\\PrevisProbe.ini";
+		// Data/F4SE/Plugins/RuntimePrevisBreaker.ini
+		constexpr auto ini = L".\\Data\\F4SE\\Plugins\\RuntimePrevisBreaker.ini";
 		probe::Config config;
 		config.scrapMode = static_cast<int>(GetPrivateProfileIntW(L"Fix", L"iScrapMode", 2, ini));
 		config.autoDetect = GetPrivateProfileIntW(L"Fix", L"bAutoDetectBrokenCells", 1, ini) != 0;
-		config.verbose = GetPrivateProfileIntW(L"Log", L"bVerbose", 1, ini) != 0;
+		config.settlementsOnly = GetPrivateProfileIntW(L"Fix", L"bSettlementsOnly", 0, ini) != 0;
+		config.settlementRadius = static_cast<int>(GetPrivateProfileIntW(L"Fix", L"iSettlementRadius", 2, ini));
+		config.verbose = GetPrivateProfileIntW(L"Log", L"bVerbose", 0, ini) != 0;
+		g_resetFixedCells = GetPrivateProfileIntW(L"Fix", L"bResetFixedCells", 0, ini) != 0;
 		logger::Info("game data ready, installing event sinks");
 		const bool ok = probe::Install(config);
 		g_installed = true;
@@ -244,8 +252,8 @@ static_assert(sizeof(F4SEPluginVersionData) == 0x45C);
 F4SE_EXPORT F4SEPluginVersionData F4SEPlugin_Version = {
 	1,               // dataVersion
 	kPluginVersion,  // pluginVersion
-	"PrevisProbe",
-	"PrevisProbe contributors",
+	"RuntimePrevisBreaker",
+	"RuntimePrevisBreaker contributors",
 	// F4SE 0.7.x for 1.10.984 checks bit 1; F4SE for 1.11.137+ checks bit 2.
 	// Setting both lets the same DLL load on Next-Gen and Anniversary.
 	(1u << 1) | (1u << 2),  // addressIndependence: Address Library 1.10.980+ and 1.11.137+
@@ -274,7 +282,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("PrevisProbe 0.7.1");
+	logger::Info("Runtime Previs Breaker 0.8.0");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

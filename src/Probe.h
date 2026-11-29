@@ -13,8 +13,12 @@ namespace probe
 		// Also switch previs off for loaded cells whose precombines were already
 		// broken (a precombined object in them is disabled or deleted).
 		bool autoDetect{ true };
+		// Only auto-fix cells that contain a workbench or are within settlementRadius
+		// loaded grid cells of one. Scrapping always fixes its own cell.
+		bool settlementsOnly{ false };
+		int  settlementRadius{ 2 };
 		// Detailed research dumps in the log.
-		bool verbose{ true };
+		bool verbose{ false };
 	};
 
 	// Registers the workshop event sinks. Call once, after game data is ready.
