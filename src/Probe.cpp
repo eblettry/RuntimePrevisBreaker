@@ -49,9 +49,20 @@ namespace probe
 		constexpr IDPair kRegisterForItemDestroyed{ 1367004, 2194930 };
 		constexpr IDPair kRegisterForItemPlaced{ 849008, 2194926 };
 		constexpr IDPair kRegisterForWorkshopModeEvent{ 275798, 2194946 };
-		constexpr IDPair kTESSingleton{ 0, 2698044 };          // TES* global; Old-Gen ID not known
-		constexpr IDPair kPlayerSingleton{ 303410, 2690919 };  // PlayerCharacter* global
-		constexpr IDPair kAllForms{ 422985, 2689178 };         // BSTHashMap<u32, TESForm*>* global
+		// Globals whose Address Library ID differs between Next-Gen (1.10.984) and
+		// Anniversary (1.11.x): { Old-Gen, Next-Gen, Anniversary }.
+		struct IDTriple
+		{
+			std::uint64_t og;
+			std::uint64_t ng;
+			std::uint64_t ae;
+
+			[[nodiscard]] std::uintptr_t Address() const { return addrlib::Get().Address(og, ng, ae); }
+		};
+
+		constexpr IDTriple kTESSingleton{ 0, 2698044, 2698044 };          // TES*; Old-Gen ID not known
+		constexpr IDTriple kPlayerSingleton{ 303410, 2690919, 4798212 };  // NiPointer<PlayerCharacter>
+		constexpr IDTriple kAllForms{ 422985, 2689178, 4796465 };         // BSTHashMap<u32, TESForm*>*
 
 		namespace TES
 		{
@@ -251,7 +262,7 @@ namespace probe
 
 		const void* PlayerCell()
 		{
-			static const std::uintptr_t playerGlobal = addrlib::Get().Address(kPlayerSingleton.og, kPlayerSingleton.ng);
+			static const std::uintptr_t playerGlobal = kPlayerSingleton.Address();
 			const void* player = playerGlobal ? ReadPtr(reinterpret_cast<const void*>(playerGlobal), 0) : nullptr;
 			const void* cell = ReadPtr(player, TESObjectREFR::parentCell);
 			return cell && FormType(cell) == kFormTypeCELL ? cell : nullptr;
@@ -717,7 +728,7 @@ namespace probe
 		// The old object is not freed, since renderer threads may still hold it.
 		const void* LookupForm(std::uint32_t a_formID)
 		{
-			static const std::uintptr_t allFormsGlobal = addrlib::Get().Address(kAllForms.og, kAllForms.ng);
+			static const std::uintptr_t allFormsGlobal = kAllForms.Address();
 			const void* map = allFormsGlobal ? ReadPtr(reinterpret_cast<const void*>(allFormsGlobal), 0) : nullptr;
 			if (!map) {
 				return nullptr;
@@ -866,10 +877,10 @@ namespace probe
 		// Old-Gen player-cell fallback.
 		void VisitLoadedCells(const std::function<void(const void*, int, int)>& a_visit)
 		{
-			static const std::uintptr_t tesGlobal = addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng);
+			static const std::uintptr_t tesGlobal = kTESSingleton.Address();
 			if (!tesGlobal) {
 				// No loaded-cell list on this version: fall back to the player's current cell.
-				static const std::uintptr_t playerGlobal = addrlib::Get().Address(kPlayerSingleton.og, kPlayerSingleton.ng);
+				static const std::uintptr_t playerGlobal = kPlayerSingleton.Address();
 				const void* player = playerGlobal ? ReadPtr(reinterpret_cast<const void*>(playerGlobal), 0) : nullptr;
 				const void* cell = ReadPtr(player, TESObjectREFR::parentCell);
 				if (cell && FormType(cell) == kFormTypeCELL) {
@@ -1339,7 +1350,10 @@ namespace probe
 	bool Install(const Config& a_config)
 	{
 		SetConfig(a_config);
-		if (!addrlib::Get().Address(kTESSingleton.og, kTESSingleton.ng)) {
+		logger::Info("game lookups: player={} formTable={} loadedCells={}",
+			kPlayerSingleton.Address() ? "ok" : "MISSING", kAllForms.Address() ? "ok" : "MISSING",
+			kTESSingleton.Address() ? "ok" : "MISSING");
+		if (!kTESSingleton.Address()) {
 			logger::Info("note: loaded-cell list not available on this game version; auto-detection only checks the cell you are in");
 		}
 		bool ok = true;

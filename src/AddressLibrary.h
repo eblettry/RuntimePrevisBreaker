@@ -51,6 +51,19 @@ namespace addrlib
 			return Address(_nextGen ? a_ngID : a_ogID);
 		}
 
+		// For globals whose ID changed again in Anniversary (1.11.x). On 1.10.984 and
+		// 1.11.x, tries that version's ID first and falls back to the other one.
+		[[nodiscard]] std::uintptr_t Address(std::uint64_t a_ogID, std::uint64_t a_ngID, std::uint64_t a_aeID) const
+		{
+			if (!_nextGen) {
+				return Address(a_ogID);
+			}
+			const auto first = _anniversary ? a_aeID : a_ngID;
+			const auto second = _anniversary ? a_ngID : a_aeID;
+			const auto address = Address(first);
+			return address ? address : Address(second);
+		}
+
 		[[nodiscard]] bool               IsNextGen() const noexcept { return _nextGen; }
 		[[nodiscard]] std::uintptr_t     Base() const noexcept { return _base; }
 		[[nodiscard]] const std::string& Path() const noexcept { return _path; }
@@ -65,6 +78,7 @@ namespace addrlib
 		std::vector<Entry> _entries;
 		std::uintptr_t     _base{ 0 };
 		bool               _nextGen{ false };
+		bool               _anniversary{ false };  // 1.11.x
 		std::string        _path;
 	};
 

@@ -51,6 +51,7 @@ namespace addrlib
 	{
 		_base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
 		_nextGen = a_version.IsNextGen();
+		_anniversary = a_version.major == 1 && a_version.minor >= 11;
 		_path = std::format("Data/F4SE/Plugins/version-{}.bin", a_version.ToString('-'));
 
 		std::ifstream file(_path, std::ios::binary);

@@ -10,6 +10,14 @@
   page. Useful for broken previs the automatic rules don't catch, such as
   objects removed by other mods.
 
+### Fixed
+- Anniversary (1.11.x) uses new Address Library IDs for the player and the
+  game's form table. The player lookup (needed by "This cell") and the form
+  table lookup (used to keep fixed cells off by form ID) now use the right ID
+  on each version. Previously, fixed cells were still kept off through the
+  loaded-cell list, so this was mostly invisible. The log now reports at
+  startup whether these lookups were found.
+
 ## [1.4.0] - 2026-11-30
 
 ### Changed
