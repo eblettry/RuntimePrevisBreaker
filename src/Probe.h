@@ -59,7 +59,25 @@ namespace probe
 	{
 		std::uint32_t formID;
 		bool          sticky;
+		bool          manual{ false };  // added by the player from the menu (also sticky)
 	};
+
+	// The cell the player is standing in, for the menu.
+	struct CurrentCellInfo
+	{
+		std::uint32_t formID{ 0 };  // 0 = unknown (e.g. main menu)
+		bool          interior{ false };
+		bool          marked{ false };
+		bool          manual{ false };
+		bool          sticky{ false };
+	};
+
+	CurrentCellInfo GetCurrentCellInfo();
+
+	// Menu actions for the player's current cell; carried out on the main thread
+	// on the next frame. Manual marks are never released by the re-check.
+	void RequestMarkCurrentCell();
+	void RequestUnmarkCurrentCell();
 
 	std::vector<MarkedCell> GetMarkedCells();
 	void                    AddMarkedCells(const std::vector<MarkedCell>& a_cells);

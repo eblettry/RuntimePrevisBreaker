@@ -29,7 +29,7 @@
 namespace
 {
 	constexpr const char*   kPluginName = "RuntimePrevisBreaker";
-	constexpr std::uint32_t kPluginVersion = 0x01040000;  // 1.4.0, packed like MAKE_EXE_VERSION(1, 4, 0)
+	constexpr std::uint32_t kPluginVersion = 0x01040050;  // 1.4.5, packed like MAKE_EXE_VERSION(1, 4, 5)
 
 	// ---- F4SE ABI (shared by 0.6.x and 0.7.x) -------------------------------
 	struct F4SEInterface
@@ -159,6 +159,7 @@ namespace
 	//                  2 = u32 count, count x { u32 formID, u32 flags } (1.2+; flag bit 0 = sticky)
 	constexpr std::uint32_t kRecordVersion = 2;
 	constexpr std::uint32_t kFlagSticky = 1u << 0;
+	constexpr std::uint32_t kFlagManual = 1u << 1;  // 1.4.5+; manual cells also set kFlagSticky
 
 	void OnSave(const F4SESerializationInterface* a_intfc)
 	{
@@ -167,7 +168,7 @@ namespace
 			const auto count = static_cast<std::uint32_t>(cells.size());
 			a_intfc->WriteRecordData(&count, sizeof(count));
 			for (const auto& cell : cells) {
-				const std::uint32_t entry[2] = { cell.formID, cell.sticky ? kFlagSticky : 0u };
+				const std::uint32_t entry[2] = { cell.formID, (cell.sticky ? kFlagSticky : 0u) | (cell.manual ? kFlagManual : 0u) };
 				a_intfc->WriteRecordData(entry, sizeof(entry));
 			}
 		}
@@ -194,7 +195,7 @@ namespace
 					break;
 				}
 				if (a_intfc->ResolveFormID(oldID, &newID)) {  // handles load-order changes
-					cells.push_back({ newID, (flags & kFlagSticky) != 0 });
+					cells.push_back({ newID, (flags & kFlagSticky) != 0, (flags & kFlagManual) != 0 });
 				}
 			}
 			if (g_resetFixedCells) {
@@ -337,7 +338,7 @@ F4SE_EXPORT bool F4SEPlugin_Load(const F4SEInterface* a_f4se)
 	}
 
 	logger::Open();
-	logger::Info("Runtime Previs Breaker 1.4.0");
+	logger::Info("Runtime Previs Breaker 1.4.5");
 
 	addrlib::GameVersion version;
 	if (!addrlib::QueryGameVersion(version)) {

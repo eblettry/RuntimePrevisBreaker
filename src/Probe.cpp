@@ -237,7 +237,25 @@ namespace probe
 			return g_config;
 		}
 		std::mutex                                     g_lock;
-		constexpr std::uint32_t kCellSticky = 1u << 0;  // marked by scrapping a non-precombined object
+		constexpr std::uint32_t kCellSticky = 1u << 0;  // never released by the re-check (non-precombined scrap, or manual)
+		constexpr std::uint32_t kCellManual = 1u << 1;  // marked by the player from the menu
+
+		// Menu requests, carried out on the main thread in OnFrame.
+		enum class Request : int
+		{
+			kNone,
+			kMarkCurrent,
+			kUnmarkCurrent
+		};
+		std::atomic<int> g_request{ static_cast<int>(Request::kNone) };
+
+		const void* PlayerCell()
+		{
+			static const std::uintptr_t playerGlobal = addrlib::Get().Address(kPlayerSingleton.og, kPlayerSingleton.ng);
+			const void* player = playerGlobal ? ReadPtr(reinterpret_cast<const void*>(playerGlobal), 0) : nullptr;
+			const void* cell = ReadPtr(player, TESObjectREFR::parentCell);
+			return cell && FormType(cell) == kFormTypeCELL ? cell : nullptr;
+		}
 
 		std::unordered_map<std::uint32_t, std::uint32_t> g_markedCells;  // cell formID -> CellFlag bits; previs switched off
 		std::unordered_set<std::uint32_t>              g_revalidated;   // marked cells re-checked this session
@@ -1064,10 +1082,56 @@ namespace probe
 		}
 	}
 
+	void RequestMarkCurrentCell()
+	{
+		g_request = static_cast<int>(Request::kMarkCurrent);
+	}
+
+	void RequestUnmarkCurrentCell()
+	{
+		g_request = static_cast<int>(Request::kUnmarkCurrent);
+	}
+
+	CurrentCellInfo GetCurrentCellInfo()
+	{
+		CurrentCellInfo info;
+		const void*     cell = PlayerCell();
+		if (!cell) {
+			return info;
+		}
+		info.formID = FormID(cell);
+		info.interior = IsInterior(cell);
+		std::scoped_lock lock{ g_lock };
+		if (const auto it = g_markedCells.find(info.formID); it != g_markedCells.end()) {
+			info.marked = true;
+			info.manual = (it->second & kCellManual) != 0;
+			info.sticky = (it->second & kCellSticky) != 0;
+		}
+		return info;
+	}
+
 	void OnFrame()
 	{
 		static std::uint32_t frame = 0;
 		++frame;
+
+		// Menu buttons: mark or unmark the cell the player is in.
+		if (const auto request = static_cast<Request>(g_request.exchange(static_cast<int>(Request::kNone)));
+			request != Request::kNone) {
+			if (const void* cell = PlayerCell()) {
+				const auto id = FormID(cell);
+				if (request == Request::kMarkCurrent) {
+					MarkCell(cell, "marked manually", kCellSticky | kCellManual);
+				} else {
+					{
+						std::scoped_lock lock{ g_lock };
+						g_markedCells.erase(id);
+						g_checkedCells.erase(cell);  // allow auto-detection to look at it again
+					}
+					logger::Info("FIX: cell {:08X} removed from the list manually; its previs comes back from its next load", id);
+				}
+			}
+		}
 
 		std::unordered_map<std::uint32_t, std::uint32_t> marked;
 		std::unordered_set<std::uint32_t>                revalidated;
@@ -1231,7 +1295,7 @@ namespace probe
 		std::vector<MarkedCell> cells;
 		cells.reserve(g_markedCells.size());
 		for (const auto& [id, flags] : g_markedCells) {
-			cells.push_back({ id, (flags & kCellSticky) != 0 });
+			cells.push_back({ id, (flags & kCellSticky) != 0, (flags & kCellManual) != 0 });
 		}
 		return cells;
 	}
@@ -1240,7 +1304,7 @@ namespace probe
 	{
 		std::scoped_lock lock{ g_lock };
 		for (const auto& cell : a_cells) {
-			g_markedCells[cell.formID] |= cell.sticky ? kCellSticky : 0u;
+			g_markedCells[cell.formID] |= (cell.sticky ? kCellSticky : 0u) | (cell.manual ? kCellManual : 0u);
 		}
 	}
 

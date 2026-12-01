@@ -81,7 +81,9 @@ and `RuntimePrevisBreaker.ini` into `Data/F4SE/Plugins/`.
 
 With [F4SE Menu Framework](https://www.nexusmods.com/fallout4/mods/105090)
 installed, open its menu and go to **Runtime Previs Breaker**. The **Settings**
-page has every option below plus a **Forget all fixed cells** button, and
+page shows the cell you're in, with buttons to switch previs off for it
+manually (kept until you remove it) or take it off the list, plus every option
+below and a **Forget all fixed cells** button, and
 **Fixed cells** lists the cells that currently have previs off. Changes apply
 immediately and are written to the INI. Without the framework, edit the INI.
 

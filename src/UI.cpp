@@ -44,6 +44,31 @@ namespace ui
 			ImGuiMCP::TextDisabled("Changes are saved to RuntimePrevisBreaker.ini right away.");
 			ImGuiMCP::Spacing();
 
+			ImGuiMCP::SeparatorText("This cell");
+			const auto here = probe::GetCurrentCellInfo();
+			if (here.formID == 0) {
+				ImGuiMCP::TextDisabled("Load a save to manage the cell you're in.");
+			} else {
+				const char* status = !here.marked ? "previs on" : here.manual ? "previs off (added manually)" : here.sticky ? "previs off (kept)" : "previs off";
+				ImGuiMCP::Text("You're in cell %08X (%s): %s", here.formID, here.interior ? "interior" : "exterior", status);
+				if (!here.marked) {
+					if (ImGuiMCP::Button("Switch previs off for this cell")) {
+						probe::RequestMarkCurrentCell();
+					}
+					ImGuiMCP::SetItemTooltip("For broken previs the mod didn't catch on its own, e.g. objects removed\n"
+											 "by another mod. Added manually, so it's never released automatically.");
+				} else {
+					if (ImGuiMCP::Button("Remove this cell from the list")) {
+						probe::RequestUnmarkCurrentCell();
+					}
+					ImGuiMCP::SetItemTooltip("Previs comes back from the next time this cell loads. If the cell is still\n"
+											 "broken, automatic detection may add it again.");
+				}
+				if (here.interior && !config.includeInteriors) {
+					ImGuiMCP::TextDisabled("Interiors are excluded (\"Also fix interior cells\" is off), so this cell won't be changed.");
+				}
+			}
+
 			ImGuiMCP::SeparatorText("When you scrap something");
 			static const char* const kScrapModes[] = {
 				"Never",
@@ -150,7 +175,9 @@ namespace ui
 			ImGuiMCP::Separator();
 			if (ImGuiMCP::BeginChild("cells")) {
 				for (const auto& cell : cells) {
-					if (cell.sticky) {
+					if (cell.manual) {
+						ImGuiMCP::Text("%08X  (manual)", cell.formID);
+					} else if (cell.sticky) {
 						ImGuiMCP::Text("%08X  (kept)", cell.formID);
 					} else {
 						ImGuiMCP::Text("%08X", cell.formID);

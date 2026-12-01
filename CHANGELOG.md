@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.5] - 2026-12-01
+
+### Added
+- In-game menu (F4SE Menu Framework): a "This cell" section showing the cell
+  you're in and whether its previs is off, with buttons to switch previs off
+  for it manually or remove it from the list. Manually added cells are never
+  released by the automatic re-check and show as "manual" on the Fixed cells
+  page. Useful for broken previs the automatic rules don't catch, such as
+  objects removed by other mods.
+
 ## [1.4.0] - 2026-11-30
 
 ### Changed
