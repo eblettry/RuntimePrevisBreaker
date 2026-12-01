@@ -155,6 +155,7 @@ namespace
 
 	constexpr std::uint32_t kUniqueID = 'PVPB';
 	constexpr std::uint32_t kRecordCells = 'CELS';
+	constexpr std::uint32_t kRecordExcluded = 'EXCL';  // 1.4.5+: u32 count, count x u32 formID; older builds skip it
 	// Record versions: 1 = u32 count, count x u32 formID (1.0-1.1)
 	//                  2 = u32 count, count x { u32 formID, u32 flags } (1.2+; flag bit 0 = sticky)
 	constexpr std::uint32_t kRecordVersion = 2;
@@ -172,7 +173,15 @@ namespace
 				a_intfc->WriteRecordData(entry, sizeof(entry));
 			}
 		}
-		logger::Info("co-save: saved {} cell(s) with previs off", cells.size());
+		const auto excluded = probe::GetExcludedCellIDs();
+		if (a_intfc->OpenRecord(kRecordExcluded, 1)) {
+			const auto count = static_cast<std::uint32_t>(excluded.size());
+			a_intfc->WriteRecordData(&count, sizeof(count));
+			if (count) {
+				a_intfc->WriteRecordData(excluded.data(), count * sizeof(std::uint32_t));
+			}
+		}
+		logger::Info("co-save: saved {} cell(s) with previs off, {} excluded", cells.size(), excluded.size());
 	}
 
 	void OnLoad(const F4SESerializationInterface* a_intfc)
@@ -180,6 +189,25 @@ namespace
 		probe::Revert();
 		std::uint32_t type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(&type, &version, &length)) {
+			if (type == kRecordExcluded && version == 1) {
+				std::uint32_t count = 0;
+				a_intfc->ReadRecordData(&count, sizeof(count));
+				std::vector<std::uint32_t> ids;
+				for (std::uint32_t i = 0; i < count && i < 100'000; ++i) {
+					std::uint32_t oldID = 0, newID = 0;
+					if (a_intfc->ReadRecordData(&oldID, sizeof(oldID)) != sizeof(oldID)) {
+						break;
+					}
+					if (a_intfc->ResolveFormID(oldID, &newID)) {
+						ids.push_back(newID);
+					}
+				}
+				probe::AddExcludedCellIDs(ids);
+				if (!ids.empty()) {
+					logger::Info("co-save: loaded {} cell(s) excluded from auto-detection", ids.size());
+				}
+				continue;
+			}
 			if (type != kRecordCells || (version != 1 && version != 2)) {
 				continue;
 			}

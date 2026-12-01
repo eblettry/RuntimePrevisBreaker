@@ -9,6 +9,11 @@
   released by the automatic re-check and show as "manual" on the Fixed cells
   page. Useful for broken previs the automatic rules don't catch, such as
   objects removed by other mods.
+- "Remove this cell from the list" also excludes the cell from automatic
+  detection, so a broken cell isn't simply added back on its next load. The
+  Fixed cells page lists excluded cells with an "Allow" button to undo it.
+  Scrapping in an excluded cell, or marking it manually, lifts the exclusion.
+  Exclusions are stored in the co-save (older versions ignore them).
 
 ### Fixed
 - Anniversary (1.11.x) uses new Address Library IDs for the player and the

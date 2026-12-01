@@ -49,7 +49,10 @@ namespace ui
 			if (here.formID == 0) {
 				ImGuiMCP::TextDisabled("Load a save to manage the cell you're in.");
 			} else {
-				const char* status = !here.marked ? "previs on" : here.manual ? "previs off (added manually)" : here.sticky ? "previs off (kept)" : "previs off";
+				const char* status = !here.marked ? (here.excluded ? "previs on (excluded from auto-detection)" : "previs on")
+				                     : here.manual ? "previs off (added manually)"
+				                     : here.sticky ? "previs off (kept)"
+				                                   : "previs off";
 				ImGuiMCP::Text("You're in cell %08X (%s): %s", here.formID, here.interior ? "interior" : "exterior", status);
 				if (!here.marked) {
 					if (ImGuiMCP::Button("Switch previs off for this cell")) {
@@ -61,8 +64,9 @@ namespace ui
 					if (ImGuiMCP::Button("Remove this cell from the list")) {
 						probe::RequestUnmarkCurrentCell();
 					}
-					ImGuiMCP::SetItemTooltip("Previs comes back from the next time this cell loads. If the cell is still\n"
-											 "broken, automatic detection may add it again.");
+					ImGuiMCP::SetItemTooltip("Previs comes back from the next time this cell loads, and automatic\n"
+											 "detection leaves this cell alone from now on (undo on the Fixed cells\n"
+											 "page). Scrapping here again switches previs off again.");
 				}
 				if (here.interior && !config.includeInteriors) {
 					ImGuiMCP::TextDisabled("Interiors are excluded (\"Also fix interior cells\" is off), so this cell won't be changed.");
@@ -173,7 +177,8 @@ namespace ui
 			ImGuiMCP::TextDisabled("(e.g. after installing a previs patch), except \"kept\" ones: you scrapped a");
 			ImGuiMCP::TextDisabled("building there that the game data doesn't record, so they stay until you forget them.");
 			ImGuiMCP::Separator();
-			if (ImGuiMCP::BeginChild("cells")) {
+			// Fixed height, so the excluded list below stays visible.
+			if (ImGuiMCP::BeginChild("cells", ImGuiMCP::ImVec2{ 0.0f, 220.0f })) {
 				for (const auto& cell : cells) {
 					if (cell.manual) {
 						ImGuiMCP::Text("%08X  (manual)", cell.formID);
@@ -185,6 +190,25 @@ namespace ui
 				}
 			}
 			ImGuiMCP::EndChild();
+
+			auto excluded = probe::GetExcludedCellIDs();
+			std::sort(excluded.begin(), excluded.end());
+			ImGuiMCP::SeparatorText("Excluded from auto-detection");
+			if (excluded.empty()) {
+				ImGuiMCP::TextDisabled("None. Cells you remove from the list with \"Remove this cell\" appear here.");
+			} else {
+				ImGuiMCP::TextDisabled("Removed by you; automatic detection leaves them alone.");
+				for (const auto id : excluded) {
+					ImGuiMCP::Text("%08X", id);
+					ImGuiMCP::SameLine();
+					char label[32];
+					std::snprintf(label, sizeof(label), "Allow##%08X", id);
+					if (ImGuiMCP::Button(label)) {
+						probe::AllowCell(id);
+					}
+					ImGuiMCP::SetItemTooltip("Let automatic detection check this cell again.");
+				}
+			}
 		}
 	}
 

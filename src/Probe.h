@@ -70,9 +70,16 @@ namespace probe
 		bool          marked{ false };
 		bool          manual{ false };
 		bool          sticky{ false };
+		bool          excluded{ false };
 	};
 
 	CurrentCellInfo GetCurrentCellInfo();
+
+	// Cells the player removed from the list: auto-detection leaves them alone.
+	// Scrapping there or marking them manually lifts the exclusion. Saved in the co-save.
+	std::vector<std::uint32_t> GetExcludedCellIDs();
+	void                       AddExcludedCellIDs(const std::vector<std::uint32_t>& a_ids);
+	void                       AllowCell(std::uint32_t a_cellID);  // lift an exclusion
 
 	// Menu actions for the player's current cell; carried out on the main thread
 	// on the next frame. Manual marks are never released by the re-check.

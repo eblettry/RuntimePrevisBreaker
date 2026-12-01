@@ -270,6 +270,17 @@ namespace probe
 
 		std::unordered_map<std::uint32_t, std::uint32_t> g_markedCells;  // cell formID -> CellFlag bits; previs switched off
 		std::unordered_set<std::uint32_t>              g_revalidated;   // marked cells re-checked this session
+		std::unordered_set<std::uint32_t>              g_excludedCells; // removed by the player: auto-detection skips them
+
+		// Scrapping or marking a cell manually is a new decision by the player, so it
+		// lifts an earlier exclusion.
+		void LiftExclusion(std::uint32_t a_cellID)
+		{
+			std::scoped_lock lock{ g_lock };
+			if (g_excludedCells.erase(a_cellID)) {
+				logger::Info("FIX: cell {:08X} is no longer excluded from auto-detection", a_cellID);
+			}
+		}
 		std::unordered_set<const void*>                g_checkedCells;  // auto-detect: already evaluated this session
 		std::unordered_map<std::uint32_t, RefSnapshot> g_snapshots;     // ref formID -> state
 		std::unordered_set<std::uint32_t>              g_snappedCells;  // cell formIDs
@@ -815,6 +826,9 @@ namespace probe
 			const bool  precombined = FindInTable(table, 0, FormID(a_ref)) >= 0;
 			const bool  staticLike = IsStaticLike(FormType(ReadPtr(a_ref, TESObjectREFR::objectReference)));
 
+			if (precombined || (Cfg().scrapMode >= 2 && staticLike)) {
+				LiftExclusion(FormID(cell));
+			}
 			if (precombined) {
 				MarkCell(cell, "scrapped a precombined object");
 			} else if (Cfg().scrapMode >= 2 && staticLike) {
@@ -1118,6 +1132,7 @@ namespace probe
 			info.manual = (it->second & kCellManual) != 0;
 			info.sticky = (it->second & kCellSticky) != 0;
 		}
+		info.excluded = g_excludedCells.contains(info.formID);
 		return info;
 	}
 
@@ -1132,14 +1147,16 @@ namespace probe
 			if (const void* cell = PlayerCell()) {
 				const auto id = FormID(cell);
 				if (request == Request::kMarkCurrent) {
+					LiftExclusion(id);
 					MarkCell(cell, "marked manually", kCellSticky | kCellManual);
 				} else {
 					{
 						std::scoped_lock lock{ g_lock };
 						g_markedCells.erase(id);
-						g_checkedCells.erase(cell);  // allow auto-detection to look at it again
+						g_excludedCells.insert(id);
 					}
-					logger::Info("FIX: cell {:08X} removed from the list manually; its previs comes back from its next load", id);
+					logger::Info("FIX: cell {:08X} removed from the list and excluded from auto-detection; its previs "
+								 "comes back from its next load", id);
 				}
 			}
 		}
@@ -1224,7 +1241,7 @@ namespace probe
 			}
 			{
 				std::scoped_lock lock{ g_lock };
-				if (g_checkedCells.contains(cell)) {
+				if (g_checkedCells.contains(cell) || g_excludedCells.contains(FormID(cell))) {
 					continue;
 				}
 			}
@@ -1343,8 +1360,26 @@ namespace probe
 		std::scoped_lock lock{ g_lock };
 		g_markedCells.clear();
 		g_revalidated.clear();
+		g_excludedCells.clear();
 		g_checkedCells.clear();
 		g_workshopCache.clear();
+	}
+
+	std::vector<std::uint32_t> GetExcludedCellIDs()
+	{
+		std::scoped_lock lock{ g_lock };
+		return { g_excludedCells.begin(), g_excludedCells.end() };
+	}
+
+	void AddExcludedCellIDs(const std::vector<std::uint32_t>& a_ids)
+	{
+		std::scoped_lock lock{ g_lock };
+		g_excludedCells.insert(a_ids.begin(), a_ids.end());
+	}
+
+	void AllowCell(std::uint32_t a_cellID)
+	{
+		LiftExclusion(a_cellID);
 	}
 
 	bool Install(const Config& a_config)
